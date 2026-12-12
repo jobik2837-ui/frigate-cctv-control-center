@@ -1,3 +1,4 @@
+import { ICON_MUTE, ICON_SOUND } from "./cc-tile";
 import { LitElement, css, html, nothing, svg } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type { CameraInfo, DataSource, ExportJob, PanelConfig, PtzDir, ReviewItem } from "../api/types";
@@ -38,7 +39,7 @@ const ICON_EV_NEXT = svg`<svg viewBox="0 0 34 24" fill="none" stroke="currentCol
 const ICON_PLAY = svg`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z" fill="currentColor"/></svg>`;
 const ICON_PAUSE = svg`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor"/></svg>`;
 
-interface Viewer { id: string; url: string; rate: number; paused: boolean; t: number; d: number; err?: boolean }
+interface Viewer { id: string; url: string; rate: number; paused: boolean; t: number; d: number; err?: boolean; loading: boolean; sound: boolean }
 
 const RATES = [0.5, 1, 2, 4];
 
@@ -163,7 +164,15 @@ export class FrigateCctvPanel extends LitElement {
     .card .meta span { color: var(--cc-text-2); font-size: var(--cc-fs-s); }
     .card .playbig { position: absolute; inset: 0; margin: auto; width: 64px; height: 64px; border-radius: 50%; background: rgba(0,0,0,.55); border: 0; color: var(--cc-text); display: grid; place-items: center; }
     .card .playbig svg { width: 30px; height: 30px; }
-    .card .viewer { display: block; background: #000; }
+    .card .viewer { display: block; background: #000; position: relative; }
+    .vstage { position: relative; }
+    .vload { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--cc-text-2); font-size: var(--cc-fs-s); pointer-events: none; }
+    .spinner { width: 34px; height: 34px; border-radius: 50%; border: 3px solid var(--cc-line); border-top-color: var(--cc-select); animation: ccspin .9s linear infinite; }
+    @keyframes ccspin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.5s; } }
+    .vsnd { position: absolute; left: 4px; bottom: 4px; width: 40px; height: 40px; min-height: 40px; padding: 0; display: grid; place-items: center; background: rgba(0,0,0,.6); border: 0; color: var(--cc-text); z-index: 2; }
+    .vsnd svg { width: 22px; height: 22px; }
+    .vsnd[aria-pressed="true"] { color: var(--cc-select); }
     .card .viewer video { width: 100%; aspect-ratio: 16 / 9; display: block; background: #000; }
     .vbar { display: flex; align-items: center; gap: 6px; padding: 6px; background: var(--cc-surface-2); }
     .vbar button { min-width: 44px; min-height: 40px; padding: 0 8px; display: grid; place-items: center; }
@@ -571,7 +580,7 @@ export class FrigateCctvPanel extends LitElement {
       try { url = await this.source.exportFileUrl(j.file, 3 * 3600); }
       catch (err) { this.loadError = `Video se nepodařilo otevřít (${err instanceof Error ? err.message : err}).`; return; }
     }
-    this.viewer = { id: j.id, url, rate: 1, paused: true, t: 0, d: j.end - j.start };
+    this.viewer = { id: j.id, url, rate: 1, paused: true, t: 0, d: j.end - j.start, loading: true, sound: false };
     await this.updateComplete;
     const v = this.viewerVideo(); if (!v) return;
     v.play().catch(() => { if (this.viewer) this.viewer = { ...this.viewer, paused: true }; });
@@ -823,12 +832,18 @@ export class FrigateCctvPanel extends LitElement {
   private renderViewer(vw: Viewer, dur: (x: number) => string) {
     const pct = vw.d ? Math.min(100, (vw.t / vw.d) * 100) : 0;
     return html`<div class="viewer">
-      <video playsinline preload="auto" poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" src=${vw.url}
+      <div class="vstage"><video playsinline preload="auto" .muted=${!vw.sound} poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" src=${vw.url}
         @loadedmetadata=${(e: Event) => { const v = e.target as HTMLVideoElement; v.playbackRate = vw.rate; this.viewer = { ...vw, d: v.duration || vw.d }; }}
         @timeupdate=${(e: Event) => { const v = e.target as HTMLVideoElement; if (this.viewer) this.viewer = { ...this.viewer, t: v.currentTime }; }}
         @play=${() => { if (this.viewer) this.viewer = { ...this.viewer, paused: false }; }}
+        @playing=${() => { if (this.viewer) this.viewer = { ...this.viewer, loading: false }; }}
+        @waiting=${() => { if (this.viewer) this.viewer = { ...this.viewer, loading: true }; }}
+        @canplay=${(e: Event) => { if (this.viewer && (e.target as HTMLVideoElement).paused) this.viewer = { ...this.viewer, loading: false }; }}
         @pause=${() => { if (this.viewer) this.viewer = { ...this.viewer, paused: true }; }}
-        @error=${() => { if (this.viewer) this.viewer = { ...this.viewer, err: true }; }}></video>
+        @error=${() => { if (this.viewer) this.viewer = { ...this.viewer, err: true, loading: false }; }}></video>
+      ${vw.loading && !vw.err ? html`<div class="vload" role="status" aria-label="Načítám video"><span class="spinner"></span><span>Načítám…</span></div>` : nothing}
+      <button class="vsnd" aria-label=${vw.sound ? "Vypnout zvuk" : "Zapnout zvuk"} aria-pressed=${vw.sound ? "true" : "false"}
+        @click=${() => { if (this.viewer) this.viewer = { ...this.viewer, sound: !this.viewer.sound }; }}>${vw.sound ? ICON_SOUND : ICON_MUTE}</button></div>
       ${vw.err ? html`<p class="err verr">⚠ Video nejde v tomto zařízení přehrát. Stáhněte ho tlačítkem ⇩ Stáhnout.</p>` : nothing}
       <div class="vbar">
         <button aria-label=${vw.paused ? "Přehrát" : "Pauza"} @click=${() => this.togglePlay()}>${vw.paused ? ICON_PLAY : ICON_PAUSE}</button>

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4 – 2026-12-12
+
+- Přehrávač exportu: tlačítko zvuku ve stejném stylu jako u dlaždic (výchozí vypnuto) a indikátor načítání místo černé plochy.
+
 ## 0.3.3 – 2026-12-12
 
 - Dialog exportu už neskáče: řádek stavu má pevnou výšku a ověření dostupnosti proběhne až po dokončení klepání na ±.

@@ -146,4 +146,4 @@ export class CcTile extends LitElement {
   }
 }
 
-export { formatHMS };
+export { formatHMS, ICON_MUTE, ICON_SOUND };

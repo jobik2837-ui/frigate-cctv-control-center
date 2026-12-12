@@ -581,15 +581,431 @@ function Ne(e, t) {
 		} });
 	};
 }
+// src/api/mse-player.ts
+var Pe = [
+	"avc1.640029",
+	"avc1.64002A",
+	"avc1.640033",
+	"hvc1.1.6.L153.B0",
+	"hev1.1.6.L153.B0",
+	"mp4a.40.2",
+	"mp4a.40.5",
+	"flac",
+	"opus"
+], Fe = globalThis.ManagedMediaSource ?? globalThis.MediaSource;
+function Ie() {
+	return Fe ? Pe.filter((e) => Fe.isTypeSupported(`video/mp4; codecs="${e}"`)).join(",") : "";
+}
+var Le = class {
+	constructor(e, t, n) {
+		this.video = e, this.getUrl = t, this.onState = n, this.queue = [], this.retry = 0, this.lastData = 0, this.stopped = !0;
+	}
+	start() {
+		this.stopped = !1, this.connect();
+	}
+	stop() {
+		this.stopped = !0, clearTimeout(this.timer), clearInterval(this.watchdog), this.teardown(), this.onState("stopped");
+	}
+	teardown() {
+		try {
+			this.ws?.close();
+		} catch {}
+		if (this.ws = void 0, this.sb = void 0, this.queue = [], this.ms && this.ms.readyState === "open") try {
+			this.ms.endOfStream();
+		} catch {}
+		this.ms = void 0, this.video.removeAttribute("src"), "srcObject" in this.video && (this.video.srcObject = null);
+		try {
+			this.video.load();
+		} catch {}
+		this.objectUrl &&= (URL.revokeObjectURL(this.objectUrl), void 0);
+	}
+	scheduleRetry(e) {
+		if (this.stopped) return;
+		this.teardown(), this.onState("error", e);
+		let t = Math.min(3e4, 1e3 * 2 ** this.retry++);
+		this.timer = window.setTimeout(() => this.connect(), t);
+	}
+	async connect() {
+		if (this.stopped) return;
+		if (!Fe) {
+			this.onState("unsupported", "Prohlížeč nepodporuje MSE");
+			return;
+		}
+		let e = Ie();
+		if (!/hvc1|hev1|avc1/.test(e)) {
+			this.onState("unsupported", "Prohlížeč neumí H.264 ani H.265");
+			return;
+		}
+		this.onState("connecting");
+		let t;
+		try {
+			t = await this.getUrl();
+		} catch (e) {
+			this.scheduleRetry(String(e));
+			return;
+		}
+		if (this.stopped) return;
+		let n = new WebSocket(t);
+		n.binaryType = "arraybuffer", this.ws = n, n.onopen = () => n.send(JSON.stringify({
+			type: "mse",
+			value: e
+		})), n.onerror = () => this.scheduleRetry("Spojení selhalo"), n.onclose = () => {
+			this.ws === n && this.scheduleRetry("Spojení ukončeno");
+		}, n.onmessage = (e) => {
+			if (typeof e.data == "string") {
+				let t = JSON.parse(e.data);
+				t.type === "mse" ? this.initSource(t.value) : t.type === "error" && this.scheduleRetry(t.value);
+			} else this.lastData = performance.now(), this.queue.push(e.data), this.pump();
+		}, clearInterval(this.watchdog), this.lastData = performance.now(), this.watchdog = window.setInterval(() => {
+			performance.now() - this.lastData > 15e3 && this.scheduleRetry("Žádná data 15 s"), this.keepLive();
+		}, 2e3);
+	}
+	initSource(e) {
+		if (!/hvc1|hev1|avc1/.test(e)) {
+			this.onState("unsupported", "Video kodek kamery prohlížeč neumí"), this.stopped = !0, this.teardown();
+			return;
+		}
+		let t = new Fe();
+		this.ms = t, t.addEventListener("sourceopen", () => {
+			try {
+				this.sb = t.addSourceBuffer(e), this.sb.mode = "segments", this.sb.addEventListener("updateend", () => {
+					this.trim(), this.pump();
+				}), this.pump();
+			} catch (e) {
+				this.scheduleRetry(String(e));
+			}
+		}, { once: !0 }), globalThis.ManagedMediaSource && t instanceof globalThis.ManagedMediaSource ? (this.video.disableRemotePlayback = !0, this.video.srcObject = t) : (this.objectUrl = URL.createObjectURL(t), this.video.src = this.objectUrl), this.video.muted = !0, this.video.play().catch(() => {});
+	}
+	pump() {
+		let e = this.sb;
+		if (!e || e.updating || !this.queue.length) return;
+		let t = this.queue.shift();
+		try {
+			e.appendBuffer(t);
+		} catch (e) {
+			e?.name === "QuotaExceededError" ? (this.queue.unshift(t), this.trim(!0)) : this.scheduleRetry(String(e));
+		}
+	}
+	trim(e = !1) {
+		let t = this.sb;
+		if (!t || t.updating || !t.buffered.length) return;
+		let n = t.buffered.start(0), r = t.buffered.end(t.buffered.length - 1);
+		if (e || r - n > 20) try {
+			t.remove(n, Math.max(n, r - 10));
+		} catch {}
+		else this.video.readyState >= 2 && this.retry > 0 && (this.retry = 0);
+		this.video.readyState >= 2 && this.onState("live");
+	}
+	keepLive() {
+		let e = this.sb;
+		if (!e || !e.buffered.length) return;
+		let t = e.buffered.end(e.buffered.length - 1);
+		t - this.video.currentTime > 3 && (this.video.currentTime = t - .5), this.video.paused && this.video.play().catch(() => {});
+	}
+};
+// src/components/demo-canvas.ts
+function Re(e, t, n, r, i) {
+	let a = e.width, o = e.height, s = e.getContext("2d");
+	s.fillStyle = "#0d1014", s.fillRect(0, 0, a, o);
+	let c = [
+		"#3a4250",
+		"#2e5b46",
+		"#5b4a2e",
+		"#2e4a5b",
+		"#4a2e5b",
+		"#5b2e3a",
+		"#3a3a3a"
+	], l = a / c.length;
+	c.forEach((e, t) => {
+		s.fillStyle = e, s.fillRect(t * l, o * .18, l + 1, o * .5);
+	});
+	let u = (i * 40 + r * 97) % (a + 60) - 30;
+	s.fillStyle = "#cfd6df", s.fillRect(u, o * .72, 30, 14), s.fillStyle = "#FFD23F", s.font = `600 ${Math.round(o / 7)}px system-ui`, s.textAlign = "center", s.fillText("DEMO", a / 2, o * .5), s.font = `${Math.round(o / 14)}px system-ui`, s.fillStyle = "#e8ecf1", s.fillText(`${t} · ${n}`, a / 2, o * .86);
+}
+// src/time/tz.ts
+var ze = /* @__PURE__ */ new Map();
+function Be(e) {
+	let t = ze.get(e);
+	return t || (t = new Intl.DateTimeFormat("en-GB", {
+		timeZone: e,
+		hourCycle: "h23",
+		weekday: "short",
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+		hour: "2-digit",
+		minute: "2-digit",
+		second: "2-digit"
+	}), ze.set(e, t)), t;
+}
+var Ve = {
+	Mon: 0,
+	Tue: 1,
+	Wed: 2,
+	Thu: 3,
+	Fri: 4,
+	Sat: 5,
+	Sun: 6
+};
+function He(e, t) {
+	let n = {};
+	for (let r of Be(t).formatToParts(/* @__PURE__ */ new Date(Math.floor(e) * 1e3))) n[r.type] = r.value;
+	return {
+		year: +n.year,
+		month: +n.month,
+		day: +n.day,
+		hour: n.hour % 24,
+		minute: +n.minute,
+		second: +n.second,
+		weekday: Ve[n.weekday] ?? 0
+	};
+}
+function Ue(e, t) {
+	let n = He(e, t);
+	return Date.UTC(n.year, n.month - 1, n.day, n.hour, n.minute, n.second) / 1e3 - Math.floor(e);
+}
+function We(e, t, n, r = 0, i = 0, a = 0, o) {
+	let s = Date.UTC(e, t - 1, n, r, i, a) / 1e3, c = Ue(s, o), l = s - c, u = Ue(l, o);
+	return u !== c && (l = s - u), l;
+}
+function Ge(e, t) {
+	let n = He(e, t);
+	return We(n.year, n.month, n.day, 0, 0, 0, t);
+}
+function Ke(e, t, n) {
+	let r = He(e + 43200, n), i = new Date(Date.UTC(r.year, r.month - 1, r.day + t));
+	return We(i.getUTCFullYear(), i.getUTCMonth() + 1, i.getUTCDate(), 0, 0, 0, n);
+}
+function qe(e, t) {
+	let n = Ke(e, 1, t), r = [], i = /* @__PURE__ */ new Set();
+	for (let a = e; a < n; a += 3600) {
+		let e = He(a, t).hour;
+		r.push({
+			start: a,
+			end: Math.min(a + 3600, n),
+			hour: e,
+			label: String(e).padStart(2, "0"),
+			repeat: i.has(e)
+		}), i.add(e);
+	}
+	return r;
+}
+var Je = [
+	"Po",
+	"Út",
+	"St",
+	"Čt",
+	"Pá",
+	"So",
+	"Ne"
+];
+function Ye(e, t) {
+	let n = Ge(e, t), r = [];
+	for (let e = 6; e >= 0; e--) {
+		let i = Ke(n, -e, t);
+		r.push({
+			start: i,
+			end: Ke(i, 1, t),
+			label: Je[He(i + 43200, t).weekday],
+			isToday: e === 0
+		});
+	}
+	return r;
+}
+var Xe = (e) => String(e).padStart(2, "0");
+function Ze(e, t) {
+	let n = He(e, t);
+	return `${Xe(n.hour)}:${Xe(n.minute)}:${Xe(n.second)}`;
+}
+function Qe(e, t) {
+	let n = He(e, t);
+	return `${Xe(n.hour)}:${Xe(n.minute)}`;
+}
+function $e(e, t) {
+	let n = He(e, t);
+	return `${n.year}-${Xe(n.month)}-${Xe(n.day)}_${Xe(n.hour)}-${Xe(n.minute)}-${Xe(n.second)}`;
+}
+function et(e, t, n) {
+	let r = e.trim(), i = /^(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?$/.exec(r) || /^(\d{2})(\d{2})(\d{2})?$/.exec(r);
+	if (!i) return null;
+	let a = +i[1], o = +i[2], s = i[3] ? +i[3] : 0;
+	if (a > 23 || o > 59 || s > 59) return null;
+	let c = He(t + 43200, n);
+	return We(c.year, c.month, c.day, a, o, s, n);
+}
+// src/components/styles.ts
+var tt = o`
+  :host {
+    color-scheme: dark;
+    --cc-bg: #13171C; --cc-surface: #1B2027; --cc-surface-2: #252B34;
+    --cc-line: #3A424D; --cc-video: #000000;
+    --cc-text: #E8ECF1; --cc-text-2: #A9B2BE; --cc-text-3: #8A94A1;
+    --cc-disabled: #5C6570; --cc-disabled-bg: #171B21;
+    --cc-live: #34C77B; --cc-rec: #F0A03C;
+    --cc-select: #7CC4FF; --cc-on-select: #0B1A26;
+    --cc-avail: #3A7299; --cc-avail-bg: #1C2E3D; --cc-gap: #2A3038;
+    --cc-motion: #B48CFF; --cc-person: #FF7A90; --cc-car: #5FD4D0;
+    --cc-offline: #FF5A4F; --cc-pending: #A9B2BE;
+    --cc-focus: #FFFFFF; --cc-demo: #FFD23F;
+    --cc-font: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+    --cc-fs-xs: 12px; --cc-fs-s: 14px; --cc-fs-m: 16px; --cc-fs-l: 20px; --cc-fs-time: 28px;
+    --cc-radius-1: 2px; --cc-radius-2: 3px; --cc-radius-3: 4px;
+    --cc-touch: 44px;
+    --cc-focus-ring: 0 0 0 2px var(--cc-focus), 0 0 0 4px #000;
+    --cc-safe-t: env(safe-area-inset-top, 0px); --cc-safe-r: env(safe-area-inset-right, 0px);
+    --cc-safe-b: env(safe-area-inset-bottom, 0px); --cc-safe-l: env(safe-area-inset-left, 0px);
+    font-family: var(--cc-font);
+    font-size: var(--cc-fs-m);
+    color: var(--cc-text);
+  }
+  * { box-sizing: border-box; }
+  button {
+    font: inherit; color: inherit; background: var(--cc-surface-2);
+    border: 1px solid var(--cc-line); border-radius: var(--cc-radius-2);
+    min-height: var(--cc-touch); min-width: var(--cc-touch); padding: 0 12px;
+    cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+    font-size: var(--cc-fs-s);
+  }
+  button:disabled, button[aria-disabled="true"] { color: var(--cc-disabled); background: var(--cc-disabled-bg); border-color: var(--cc-surface-2); cursor: default; }
+  button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: none; box-shadow: var(--cc-focus-ring); }
+  input, select {
+    font: inherit; font-size: var(--cc-fs-m); color: var(--cc-text);
+    background: var(--cc-bg); border: 1px solid var(--cc-line); border-radius: var(--cc-radius-2);
+    min-height: var(--cc-touch); padding: 0 10px;
+  }
+  .num { font-variant-numeric: tabular-nums; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+`;
+// \0@oxc-project+runtime@0.161.0/helpers/esm/decorate.js
+function z(e, t, n, r) {
+	var i = arguments.length, a = i < 3 ? t : r === null ? r = Object.getOwnPropertyDescriptor(t, n) : r, o;
+	if (typeof Reflect == "object" && typeof Reflect.decorate == "function") a = Reflect.decorate(e, t, n, r);
+	else for (var s = e.length - 1; s >= 0; s--) (o = e[s]) && (a = (i < 3 ? o(a) : i > 3 ? o(t, n, a) : o(t, n)) || a);
+	return i > 3 && a && Object.defineProperty(t, n, a), a;
+}
+// src/components/cc-tile.ts
+var nt = (e) => F`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${e}</svg>`, rt = F`<path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor" stroke="none"/>`, it = nt(F`${rt}<path d="M16.5 9.5l5 5M21.5 9.5l-5 5"/>`), at = nt(F`${rt}<path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/>`), ot = nt(F`<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>`), st = nt(F`<path d="M20 10h-6V4M4 14h6v6M14 10l7-7M10 14l-7 7"/>`), ct = class extends Oe {
+	constructor(...e) {
+		super(...e), this.label = "", this.selected = !1, this.maximized = !1, this.playback = !1, this.active = !0, this.playbackLabel = "", this.noRecording = !1, this.sound = !1, this.live = "stopped", this.detail = "", this.snap = "", this.stream = "";
+	}
+	static {
+		this.styles = [tt, o`
+    :host { display: block; position: relative; background: var(--cc-video); aspect-ratio: 16 / 9; min-width: 0; overflow: hidden; border-radius: var(--cc-radius-1); }
+    :host([maximized]) { aspect-ratio: auto; height: 100%; }
+    .hit { position: absolute; inset: 0; background: none; border: 0; padding: 0; border-radius: 0; min-height: 0; width: 100%; height: 100%; }
+    video, img, canvas, ::slotted(*) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: var(--cc-video); }
+    :host([selected]) .ring { position: absolute; inset: 0; box-shadow: inset 0 0 0 2px var(--cc-select); pointer-events: none; z-index: 3; }
+    .bar { position: absolute; left: 0; right: 0; top: 0; display: flex; justify-content: space-between; gap: 4px; padding: 4px; pointer-events: none; z-index: 2; }
+    .tag { background: rgba(0,0,0,.72); font-size: var(--cc-fs-xs); line-height: 20px; height: 20px; padding: 0 6px; border-radius: var(--cc-radius-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .name { color: var(--cc-text); max-width: 60%; }
+    .st-live { color: var(--cc-live); } .st-rec { color: var(--cc-rec); }
+    .st-pending { color: var(--cc-pending); } .st-off { color: var(--cc-offline); } .st-none { color: var(--cc-text-2); }
+    .demo { position: absolute; left: 4px; bottom: 4px; background: var(--cc-demo); color: #000; font-size: var(--cc-fs-xs); font-weight: 600; padding: 0 6px; line-height: 18px; border-radius: var(--cc-radius-1); z-index: 2; }
+    .msg { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 8px; font-size: var(--cc-fs-xs); color: var(--cc-text-2); z-index: 1; pointer-events: none; }
+    .snd, .max { width: 40px; height: 40px; min-height: 40px; padding: 0; display: grid; place-items: center; color: var(--cc-text); }
+    .snd svg, .max svg { width: 22px; height: 22px; }
+    .snd[aria-pressed="true"] { color: var(--cc-select); }
+    video { background: #000; }
+    .snd { position: absolute; left: 2px; bottom: 2px; z-index: 4; background: rgba(0,0,0,.6); border: 0; }
+    .max { position: absolute; right: 2px; bottom: 2px; z-index: 4; background: rgba(0,0,0,.6); border: 0; }
+    .hatch { background: repeating-linear-gradient(45deg, var(--cc-gap) 0 2px, transparent 2px 6px); }
+  `];
+	}
+	desiredStream() {
+		return this.cam ? this.maximized || !this.cam.hasSub ? this.cam.name : `${this.cam.name}_sub` : "";
+	}
+	updated(e) {
+		let t = this.renderRoot.querySelector("video"), n = this.sound && !this.playback;
+		t && t.muted === n && (t.muted = !n);
+		let r = !this.playback && this.active && this.cam?.online !== !1;
+		if (this.source?.demo) {
+			this.syncDemo(r || this.playback);
+			return;
+		}
+		let i = this.desiredStream();
+		r ? (!this.player || i !== this.stream || e.has("source")) && this.startLive(i) : this.stopLive();
+	}
+	disconnectedCallback() {
+		super.disconnectedCallback(), this.stopLive(), cancelAnimationFrame(this.demoRaf);
+	}
+	startLive(e) {
+		this.stopLive();
+		let t = this.video;
+		t && (this.stream = e, this.player = new Le(t, () => this.source.liveSocketUrl(e), (e, t) => {
+			this.live = e, this.detail = t ?? "", e === "unsupported" && this.startSnapshots();
+		}), this.player.start());
+	}
+	stopLive() {
+		this.player?.stop(), this.player = void 0, this.stream = "", clearInterval(this.snapTimer), this.snapTimer = void 0, this.snap = "";
+	}
+	startSnapshots() {
+		clearInterval(this.snapTimer);
+		let e = () => {
+			this.snap = this.source.snapshotUrl(this.cam);
+		};
+		e(), this.snapTimer = window.setInterval(e, 1500);
+	}
+	syncDemo(e) {
+		if (cancelAnimationFrame(this.demoRaf), !e || !this.canvas) return;
+		let t = this.cam.online ? "live" : "error";
+		this.live !== t && (this.live = t);
+		let n = this.cam.name.length, r = () => {
+			let e = this.canvas;
+			e.width = 320, e.height = 180, this.cam.online && Re(e, this.label, this.playback ? "ukázkový záznam" : "ukázkový živý obraz", n, performance.now() / 1e3), this.playback || (this.demoRaf = requestAnimationFrame(() => setTimeout(r, 200)));
+		};
+		r();
+	}
+	status() {
+		if (this.cam?.online === !1) return P`<span class="tag st-off">⚠ Offline</span>`;
+		if (this.playback) return this.noRecording ? P`<span class="tag st-none">░ Bez záznamu</span>` : P`<span class="tag st-rec num">▶ ${this.playbackLabel}</span>`;
+		switch (this.live) {
+			case "live": return P`<span class="tag st-live">● Živě</span>`;
+			case "unsupported": return P`<span class="tag st-pending">◌ Snímky</span>`;
+			case "error": return P`<span class="tag st-off" title=${this.detail}>⚠ Obnovuji…</span>`;
+			default: return P`<span class="tag st-pending">◌ Připojuji…</span>`;
+		}
+	}
+	fire(e) {
+		this.dispatchEvent(new CustomEvent(e, {
+			bubbles: !0,
+			composed: !0
+		}));
+	}
+	render() {
+		let e = this.source?.demo;
+		return P`
+      ${e ? P`<canvas></canvas>` : P`<video muted playsinline autoplay disablepictureinpicture poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+          ?hidden=${this.playback || this.live === "unsupported"}></video>`}
+      ${this.snap && !this.playback ? P`<img alt="" src=${this.snap} />` : I}
+      ${this.playback && !e ? P`<slot></slot>` : I}
+      ${this.playback && this.noRecording ? P`<div class="msg hatch"></div>` : I}
+      ${this.cam?.online === !1 ? P`<div class="msg">Kamera neodpovídá.</div>` : I}
+      <div class="bar"><span class="tag name" translate="no">${this.label}</span>${this.status()}</div>
+      ${e ? P`<span class="demo">DEMO</span>` : I}
+      <button class="hit" aria-label=${`${this.label}${this.selected ? ", vybraná" : ""}`} aria-pressed=${this.selected ? "true" : "false"}
+        @click=${() => this.fire("tile-select")} @dblclick=${() => this.fire("tile-maximize")}></button>
+      <div class="ring"></div>
+      ${this.selected && !e ? P`<button class="snd" aria-label=${this.sound ? "Vypnout zvuk" : "Zapnout zvuk"} aria-pressed=${this.sound ? "true" : "false"} @click=${() => this.fire("tile-sound")}>${this.sound ? at : it}</button>` : I}
+      ${this.selected ? P`<button class="max" aria-label=${this.maximized ? "Zpět do mřížky" : "Maximalizovat"} @click=${() => this.fire("tile-maximize")}>${this.maximized ? st : ot}</button>` : I}
+    `;
+	}
+};
+z([L({ attribute: !1 })], ct.prototype, "cam", void 0), z([L({ attribute: !1 })], ct.prototype, "source", void 0), z([L()], ct.prototype, "label", void 0), z([L({
+	type: Boolean,
+	reflect: !0
+})], ct.prototype, "selected", void 0), z([L({
+	type: Boolean,
+	reflect: !0
+})], ct.prototype, "maximized", void 0), z([L({ type: Boolean })], ct.prototype, "playback", void 0), z([L({ type: Boolean })], ct.prototype, "active", void 0), z([L()], ct.prototype, "playbackLabel", void 0), z([L({ type: Boolean })], ct.prototype, "noRecording", void 0), z([L({ type: Boolean })], ct.prototype, "sound", void 0), z([R()], ct.prototype, "live", void 0), z([R()], ct.prototype, "detail", void 0), z([R()], ct.prototype, "snap", void 0), z([Ne("video")], ct.prototype, "video", void 0), z([Ne("canvas")], ct.prototype, "canvas", void 0), ct = z([ke("cc-tile")], ct);
 // src/api/types.ts
-var Pe = {
+var lt = {
 	slots: [],
 	names: {},
 	export: {
 		pre: 120,
 		post: 300
 	}
-}, Fe = (e) => typeof e == "string" ? JSON.parse(e) : e, Ie = class {
+}, ut = (e) => typeof e == "string" ? JSON.parse(e) : e, dt = class {
 	constructor(e, t = "frigate") {
 		this.hass = e, this.instance = t, this.demo = !1, this.ptzCache = /* @__PURE__ */ new Map();
 	}
@@ -627,7 +1043,7 @@ var Pe = {
 		if (this.ptzCache.has(e)) return this.ptzCache.get(e);
 		let t = !1;
 		try {
-			t = !!Fe(await this.hass.callWS({
+			t = !!ut(await this.hass.callWS({
 				type: "frigate/ptz/info",
 				instance_id: this.instance,
 				camera: e
@@ -638,14 +1054,14 @@ var Pe = {
 		return this.ptzCache.set(e, t), t;
 	}
 	async summary(e) {
-		return Fe(await this.hass.callWS({
+		return ut(await this.hass.callWS({
 			type: "frigate/recordings/summary",
 			instance_id: this.instance,
 			camera: e
 		}));
 	}
 	async recordings(e, t, n) {
-		return Fe(await this.hass.callWS({
+		return ut(await this.hass.callWS({
 			type: "frigate/recordings/get",
 			instance_id: this.instance,
 			camera: e,
@@ -659,7 +1075,7 @@ var Pe = {
 		}));
 	}
 	async reviews(e, t, n) {
-		return Fe(await this.hass.callWS({
+		return ut(await this.hass.callWS({
 			type: "frigate/reviews/get",
 			instance_id: this.instance,
 			cameras: [e],
@@ -740,12 +1156,12 @@ var Pe = {
 	async loadConfig() {
 		try {
 			return {
-				...Pe,
+				...lt,
 				...await this.hass.callWS({ type: "frigate_cctv/config/get" })
 			};
 		} catch {
 			return {
-				...Pe,
+				...lt,
 				is_admin: !!this.hass.user?.is_admin
 			};
 		}
@@ -757,7 +1173,7 @@ var Pe = {
 			config: n
 		});
 	}
-}, Le = [
+}, ft = [
 	{
 		name: "demo_vjezd",
 		entityId: "camera.demo_vjezd",
@@ -807,19 +1223,19 @@ var Pe = {
 		hasSub: !0
 	}
 ];
-function Re(e) {
+function pt(e) {
 	let t = Math.sin(e) * 1e4;
 	return t - Math.floor(t);
 }
-var ze = (e) => [...e].reduce((e, t) => e + t.charCodeAt(0), 0);
-function Be(e, t) {
+var mt = (e) => [...e].reduce((e, t) => e + t.charCodeAt(0), 0);
+function ht(e, t) {
 	let n = Math.floor(t / 3600), r = Math.floor(t % 3600 / 60);
 	return !(e === "demo_dvur" || e === "demo_garaz" && n % 3 == 0 && r >= 20 && r < 35 || e === "demo_branka" && r >= 50);
 }
-var Ve = class {
+var gt = class {
 	constructor(e = "Europe/Prague") {
 		this.demo = !0, this.cfg = {
-			...Pe,
+			...lt,
 			is_admin: !0
 		}, this.jobs = [], this.tz = e;
 	}
@@ -827,7 +1243,7 @@ var Ve = class {
 		return Date.now() / 1e3;
 	}
 	async listCameras() {
-		return Le.map((e) => ({ ...e }));
+		return ft.map((e) => ({ ...e }));
 	}
 	async summary(e) {
 		let t = this.now(), n = [];
@@ -835,10 +1251,10 @@ var Ve = class {
 			let i = Math.floor(t / 86400) * 86400 - r * 86400, a = [];
 			for (let n = 0; n < 24; n++) {
 				let o = i + n * 3600;
-				o > t || !Be(e, o + 60) || r === 5 && e === "demo_zahrada" || a.push({
+				o > t || !ht(e, o + 60) || r === 5 && e === "demo_zahrada" || a.push({
 					hour: String(n).padStart(2, "0"),
 					duration: 3600,
-					motion: Math.round(Re(o + ze(e)) * 5e3)
+					motion: Math.round(pt(o + mt(e)) * 5e3)
 				});
 			}
 			n.push({
@@ -851,8 +1267,8 @@ var Ve = class {
 	async recordings(e, t, n) {
 		let r = [], i = Math.min(n, this.now());
 		for (let n = Math.floor(t / 10) * 10; n < i; n += 10) {
-			if (!Be(e, n)) continue;
-			let t = Re(n * .01 + ze(e)), i = t > .8 ? Math.round(t * 120) : 0;
+			if (!ht(e, n)) continue;
+			let t = pt(n * .01 + mt(e)), i = t > .8 ? Math.round(t * 120) : 0;
 			r.push({
 				start: n,
 				end: n + 10,
@@ -865,8 +1281,8 @@ var Ve = class {
 	async reviews(e, t, n) {
 		let r = [];
 		for (let i = Math.ceil(t / 600) * 600; i < Math.min(n, this.now()); i += 600) {
-			let t = Re(i + ze(e));
-			t > .6 && Be(e, i + 137) && r.push({
+			let t = pt(i + mt(e));
+			t > .6 && ht(e, i + 137) && r.push({
 				id: `demo-${e}-${i}`,
 				start: i + 137,
 				end: i + 160,
@@ -937,118 +1353,9 @@ var Ve = class {
 			is_admin: !0
 		}, this.cfg;
 	}
-}, He = /* @__PURE__ */ new Map();
-function Ue(e) {
-	let t = He.get(e);
-	return t || (t = new Intl.DateTimeFormat("en-GB", {
-		timeZone: e,
-		hourCycle: "h23",
-		weekday: "short",
-		year: "numeric",
-		month: "2-digit",
-		day: "2-digit",
-		hour: "2-digit",
-		minute: "2-digit",
-		second: "2-digit"
-	}), He.set(e, t)), t;
-}
-var We = {
-	Mon: 0,
-	Tue: 1,
-	Wed: 2,
-	Thu: 3,
-	Fri: 4,
-	Sat: 5,
-	Sun: 6
 };
-function Ge(e, t) {
-	let n = {};
-	for (let r of Ue(t).formatToParts(/* @__PURE__ */ new Date(Math.floor(e) * 1e3))) n[r.type] = r.value;
-	return {
-		year: +n.year,
-		month: +n.month,
-		day: +n.day,
-		hour: n.hour % 24,
-		minute: +n.minute,
-		second: +n.second,
-		weekday: We[n.weekday] ?? 0
-	};
-}
-function Ke(e, t) {
-	let n = Ge(e, t);
-	return Date.UTC(n.year, n.month - 1, n.day, n.hour, n.minute, n.second) / 1e3 - Math.floor(e);
-}
-function qe(e, t, n, r = 0, i = 0, a = 0, o) {
-	let s = Date.UTC(e, t - 1, n, r, i, a) / 1e3, c = Ke(s, o), l = s - c, u = Ke(l, o);
-	return u !== c && (l = s - u), l;
-}
-function Je(e, t) {
-	let n = Ge(e, t);
-	return qe(n.year, n.month, n.day, 0, 0, 0, t);
-}
-function Ye(e, t, n) {
-	let r = Ge(e + 43200, n), i = new Date(Date.UTC(r.year, r.month - 1, r.day + t));
-	return qe(i.getUTCFullYear(), i.getUTCMonth() + 1, i.getUTCDate(), 0, 0, 0, n);
-}
-function Xe(e, t) {
-	let n = Ye(e, 1, t), r = [], i = /* @__PURE__ */ new Set();
-	for (let a = e; a < n; a += 3600) {
-		let e = Ge(a, t).hour;
-		r.push({
-			start: a,
-			end: Math.min(a + 3600, n),
-			hour: e,
-			label: String(e).padStart(2, "0"),
-			repeat: i.has(e)
-		}), i.add(e);
-	}
-	return r;
-}
-var Ze = [
-	"Po",
-	"Út",
-	"St",
-	"Čt",
-	"Pá",
-	"So",
-	"Ne"
-];
-function Qe(e, t) {
-	let n = Je(e, t), r = [];
-	for (let e = 6; e >= 0; e--) {
-		let i = Ye(n, -e, t);
-		r.push({
-			start: i,
-			end: Ye(i, 1, t),
-			label: Ze[Ge(i + 43200, t).weekday],
-			isToday: e === 0
-		});
-	}
-	return r;
-}
-var $e = (e) => String(e).padStart(2, "0");
-function et(e, t) {
-	let n = Ge(e, t);
-	return `${$e(n.hour)}:${$e(n.minute)}:${$e(n.second)}`;
-}
-function tt(e, t) {
-	let n = Ge(e, t);
-	return `${$e(n.hour)}:${$e(n.minute)}`;
-}
-function nt(e, t) {
-	let n = Ge(e, t);
-	return `${n.year}-${$e(n.month)}-${$e(n.day)}_${$e(n.hour)}-${$e(n.minute)}-${$e(n.second)}`;
-}
-function rt(e, t, n) {
-	let r = e.trim(), i = /^(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?$/.exec(r) || /^(\d{2})(\d{2})(\d{2})?$/.exec(r);
-	if (!i) return null;
-	let a = +i[1], o = +i[2], s = i[3] ? +i[3] : 0;
-	if (a > 23 || o > 59 || s > 59) return null;
-	let c = Ge(t + 43200, n);
-	return qe(c.year, c.month, c.day, a, o, s, n);
-}
 // src/time/recordings.ts
-function it(e, t = 2) {
+function _t(e, t = 2) {
 	let n = [...e].sort((e, t) => e.start - t.start), r = [];
 	for (let e of n) {
 		let n = r[r.length - 1];
@@ -1059,10 +1366,10 @@ function it(e, t = 2) {
 	}
 	return r;
 }
-function at(e, t) {
+function vt(e, t) {
 	return e.some((e) => t >= e.start && t < e.end);
 }
-function ot(e, t) {
+function yt(e, t) {
 	let n = null, r = null;
 	for (let i of e) i.end <= t ? n = Math.max(n ?? -1e400, i.end - 1) : i.start > t && (r === null || i.start < r) && (r = i.start);
 	return {
@@ -1070,21 +1377,21 @@ function ot(e, t) {
 		after: r
 	};
 }
-function st(e, t) {
+function bt(e, t) {
 	for (let n of [...e].sort((e, t) => e.start - t.start)) if (n.start > t + .5) return n.start;
 	return null;
 }
-function ct(e, t) {
+function xt(e, t) {
 	let n = [...e].sort((e, t) => e.start - t.start), r = n.find((e) => t >= e.start && t < e.end), i = r ? r.start : t, a = null;
 	for (let e of n) e.end <= i && (a = e.start);
 	return a;
 }
-function lt(e, t, n) {
+function St(e, t, n) {
 	let r = 0;
 	for (let i of e) r += Math.max(0, Math.min(i.end, n) - Math.max(i.start, t));
 	return r;
 }
-function ut(e, t, n) {
+function Ct(e, t, n) {
 	let r = [], i = 0;
 	for (let a of [...e].sort((e, t) => e.start - t.start)) {
 		let e = Math.max(a.start, t), o = Math.min(a.end, n);
@@ -1096,11 +1403,11 @@ function ut(e, t, n) {
 	}
 	return r;
 }
-function dt(e, t) {
+function wt(e, t) {
 	for (let n of e) if (t >= n.wallStart && t < n.wallEnd) return n.videoStart + (t - n.wallStart);
 	return null;
 }
-function ft(e, t) {
+function Tt(e, t) {
 	for (let n of e) {
 		let e = n.wallEnd - n.wallStart;
 		if (t >= n.videoStart && t < n.videoStart + e) return n.wallStart + (t - n.videoStart);
@@ -1108,10 +1415,10 @@ function ft(e, t) {
 	let n = e[e.length - 1];
 	return n && t >= n.videoStart ? n.wallEnd : null;
 }
-function pt(e, t, n, r, i, a = 3600) {
+function Et(e, t, n, r, i, a = 3600) {
 	let o = Math.floor(e - t), s = Math.ceil(e + n);
 	s > i && (s = Math.floor(i));
-	let c = Math.max(0, s - o), l = lt(r, o, s);
+	let c = Math.max(0, s - o), l = St(r, o, s);
 	return c <= 0 ? {
 		start: o,
 		end: s,
@@ -1141,7 +1448,7 @@ function pt(e, t, n, r, i, a = 3600) {
 		ok: !0
 	};
 }
-function mt(e) {
+function Dt(e) {
 	let t = /* @__PURE__ */ new Map();
 	for (let n of e) {
 		let [e, r, i] = n.day.split("-").map(Number);
@@ -1152,320 +1459,17 @@ function mt(e) {
 	}
 	return t;
 }
-function ht(e, t, n) {
+function Ot(e, t, n) {
 	for (let r = Math.floor(t / 3600) * 3600; r < n; r += 3600) if (e.has(r)) return !0;
 	return !1;
 }
-// src/components/styles.ts
-var gt = o`
-  :host {
-    color-scheme: dark;
-    --cc-bg: #13171C; --cc-surface: #1B2027; --cc-surface-2: #252B34;
-    --cc-line: #3A424D; --cc-video: #000000;
-    --cc-text: #E8ECF1; --cc-text-2: #A9B2BE; --cc-text-3: #8A94A1;
-    --cc-disabled: #5C6570; --cc-disabled-bg: #171B21;
-    --cc-live: #34C77B; --cc-rec: #F0A03C;
-    --cc-select: #7CC4FF; --cc-on-select: #0B1A26;
-    --cc-avail: #3A7299; --cc-avail-bg: #1C2E3D; --cc-gap: #2A3038;
-    --cc-motion: #B48CFF; --cc-person: #FF7A90; --cc-car: #5FD4D0;
-    --cc-offline: #FF5A4F; --cc-pending: #A9B2BE;
-    --cc-focus: #FFFFFF; --cc-demo: #FFD23F;
-    --cc-font: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
-    --cc-fs-xs: 12px; --cc-fs-s: 14px; --cc-fs-m: 16px; --cc-fs-l: 20px; --cc-fs-time: 28px;
-    --cc-radius-1: 2px; --cc-radius-2: 3px; --cc-radius-3: 4px;
-    --cc-touch: 44px;
-    --cc-focus-ring: 0 0 0 2px var(--cc-focus), 0 0 0 4px #000;
-    --cc-safe-t: env(safe-area-inset-top, 0px); --cc-safe-r: env(safe-area-inset-right, 0px);
-    --cc-safe-b: env(safe-area-inset-bottom, 0px); --cc-safe-l: env(safe-area-inset-left, 0px);
-    font-family: var(--cc-font);
-    font-size: var(--cc-fs-m);
-    color: var(--cc-text);
-  }
-  * { box-sizing: border-box; }
-  button {
-    font: inherit; color: inherit; background: var(--cc-surface-2);
-    border: 1px solid var(--cc-line); border-radius: var(--cc-radius-2);
-    min-height: var(--cc-touch); min-width: var(--cc-touch); padding: 0 12px;
-    cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
-    font-size: var(--cc-fs-s);
-  }
-  button:disabled, button[aria-disabled="true"] { color: var(--cc-disabled); background: var(--cc-disabled-bg); border-color: var(--cc-surface-2); cursor: default; }
-  button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: none; box-shadow: var(--cc-focus-ring); }
-  input, select {
-    font: inherit; font-size: var(--cc-fs-m); color: var(--cc-text);
-    background: var(--cc-bg); border: 1px solid var(--cc-line); border-radius: var(--cc-radius-2);
-    min-height: var(--cc-touch); padding: 0 10px;
-  }
-  .num { font-variant-numeric: tabular-nums; }
-  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
-`, _t = [
-	"avc1.640029",
-	"avc1.64002A",
-	"avc1.640033",
-	"hvc1.1.6.L153.B0",
-	"hev1.1.6.L153.B0",
-	"mp4a.40.2",
-	"mp4a.40.5",
-	"flac",
-	"opus"
-], vt = globalThis.ManagedMediaSource ?? globalThis.MediaSource;
-function yt() {
-	return vt ? _t.filter((e) => vt.isTypeSupported(`video/mp4; codecs="${e}"`)).join(",") : "";
-}
-var bt = class {
-	constructor(e, t, n) {
-		this.video = e, this.getUrl = t, this.onState = n, this.queue = [], this.retry = 0, this.lastData = 0, this.stopped = !0;
-	}
-	start() {
-		this.stopped = !1, this.connect();
-	}
-	stop() {
-		this.stopped = !0, clearTimeout(this.timer), clearInterval(this.watchdog), this.teardown(), this.onState("stopped");
-	}
-	teardown() {
-		try {
-			this.ws?.close();
-		} catch {}
-		if (this.ws = void 0, this.sb = void 0, this.queue = [], this.ms && this.ms.readyState === "open") try {
-			this.ms.endOfStream();
-		} catch {}
-		this.ms = void 0, this.video.removeAttribute("src"), "srcObject" in this.video && (this.video.srcObject = null);
-		try {
-			this.video.load();
-		} catch {}
-		this.objectUrl &&= (URL.revokeObjectURL(this.objectUrl), void 0);
-	}
-	scheduleRetry(e) {
-		if (this.stopped) return;
-		this.teardown(), this.onState("error", e);
-		let t = Math.min(3e4, 1e3 * 2 ** this.retry++);
-		this.timer = window.setTimeout(() => this.connect(), t);
-	}
-	async connect() {
-		if (this.stopped) return;
-		if (!vt) {
-			this.onState("unsupported", "Prohlížeč nepodporuje MSE");
-			return;
-		}
-		let e = yt();
-		if (!/hvc1|hev1|avc1/.test(e)) {
-			this.onState("unsupported", "Prohlížeč neumí H.264 ani H.265");
-			return;
-		}
-		this.onState("connecting");
-		let t;
-		try {
-			t = await this.getUrl();
-		} catch (e) {
-			this.scheduleRetry(String(e));
-			return;
-		}
-		if (this.stopped) return;
-		let n = new WebSocket(t);
-		n.binaryType = "arraybuffer", this.ws = n, n.onopen = () => n.send(JSON.stringify({
-			type: "mse",
-			value: e
-		})), n.onerror = () => this.scheduleRetry("Spojení selhalo"), n.onclose = () => {
-			this.ws === n && this.scheduleRetry("Spojení ukončeno");
-		}, n.onmessage = (e) => {
-			if (typeof e.data == "string") {
-				let t = JSON.parse(e.data);
-				t.type === "mse" ? this.initSource(t.value) : t.type === "error" && this.scheduleRetry(t.value);
-			} else this.lastData = performance.now(), this.queue.push(e.data), this.pump();
-		}, clearInterval(this.watchdog), this.lastData = performance.now(), this.watchdog = window.setInterval(() => {
-			performance.now() - this.lastData > 15e3 && this.scheduleRetry("Žádná data 15 s"), this.keepLive();
-		}, 2e3);
-	}
-	initSource(e) {
-		if (!/hvc1|hev1|avc1/.test(e)) {
-			this.onState("unsupported", "Video kodek kamery prohlížeč neumí"), this.stopped = !0, this.teardown();
-			return;
-		}
-		let t = new vt();
-		this.ms = t, t.addEventListener("sourceopen", () => {
-			try {
-				this.sb = t.addSourceBuffer(e), this.sb.mode = "segments", this.sb.addEventListener("updateend", () => {
-					this.trim(), this.pump();
-				}), this.pump();
-			} catch (e) {
-				this.scheduleRetry(String(e));
-			}
-		}, { once: !0 }), globalThis.ManagedMediaSource && t instanceof globalThis.ManagedMediaSource ? (this.video.disableRemotePlayback = !0, this.video.srcObject = t) : (this.objectUrl = URL.createObjectURL(t), this.video.src = this.objectUrl), this.video.muted = !0, this.video.play().catch(() => {});
-	}
-	pump() {
-		let e = this.sb;
-		if (!e || e.updating || !this.queue.length) return;
-		let t = this.queue.shift();
-		try {
-			e.appendBuffer(t);
-		} catch (e) {
-			e?.name === "QuotaExceededError" ? (this.queue.unshift(t), this.trim(!0)) : this.scheduleRetry(String(e));
-		}
-	}
-	trim(e = !1) {
-		let t = this.sb;
-		if (!t || t.updating || !t.buffered.length) return;
-		let n = t.buffered.start(0), r = t.buffered.end(t.buffered.length - 1);
-		if (e || r - n > 20) try {
-			t.remove(n, Math.max(n, r - 10));
-		} catch {}
-		else this.video.readyState >= 2 && this.retry > 0 && (this.retry = 0);
-		this.video.readyState >= 2 && this.onState("live");
-	}
-	keepLive() {
-		let e = this.sb;
-		if (!e || !e.buffered.length) return;
-		let t = e.buffered.end(e.buffered.length - 1);
-		t - this.video.currentTime > 3 && (this.video.currentTime = t - .5), this.video.paused && this.video.play().catch(() => {});
-	}
-};
-// src/components/demo-canvas.ts
-function xt(e, t, n, r, i) {
-	let a = e.width, o = e.height, s = e.getContext("2d");
-	s.fillStyle = "#0d1014", s.fillRect(0, 0, a, o);
-	let c = [
-		"#3a4250",
-		"#2e5b46",
-		"#5b4a2e",
-		"#2e4a5b",
-		"#4a2e5b",
-		"#5b2e3a",
-		"#3a3a3a"
-	], l = a / c.length;
-	c.forEach((e, t) => {
-		s.fillStyle = e, s.fillRect(t * l, o * .18, l + 1, o * .5);
-	});
-	let u = (i * 40 + r * 97) % (a + 60) - 30;
-	s.fillStyle = "#cfd6df", s.fillRect(u, o * .72, 30, 14), s.fillStyle = "#FFD23F", s.font = `600 ${Math.round(o / 7)}px system-ui`, s.textAlign = "center", s.fillText("DEMO", a / 2, o * .5), s.font = `${Math.round(o / 14)}px system-ui`, s.fillStyle = "#e8ecf1", s.fillText(`${t} · ${n}`, a / 2, o * .86);
-}
-// \0@oxc-project+runtime@0.161.0/helpers/esm/decorate.js
-function z(e, t, n, r) {
-	var i = arguments.length, a = i < 3 ? t : r === null ? r = Object.getOwnPropertyDescriptor(t, n) : r, o;
-	if (typeof Reflect == "object" && typeof Reflect.decorate == "function") a = Reflect.decorate(e, t, n, r);
-	else for (var s = e.length - 1; s >= 0; s--) (o = e[s]) && (a = (i < 3 ? o(a) : i > 3 ? o(t, n, a) : o(t, n)) || a);
-	return i > 3 && a && Object.defineProperty(t, n, a), a;
-}
-// src/components/cc-tile.ts
-var St = (e) => F`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${e}</svg>`, Ct = F`<path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor" stroke="none"/>`, wt = St(F`${Ct}<path d="M16.5 9.5l5 5M21.5 9.5l-5 5"/>`), Tt = St(F`${Ct}<path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/>`), Et = St(F`<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>`), Dt = St(F`<path d="M20 10h-6V4M4 14h6v6M14 10l7-7M10 14l-7 7"/>`), Ot = class extends Oe {
-	constructor(...e) {
-		super(...e), this.label = "", this.selected = !1, this.maximized = !1, this.playback = !1, this.active = !0, this.playbackLabel = "", this.noRecording = !1, this.sound = !1, this.live = "stopped", this.detail = "", this.snap = "", this.stream = "";
-	}
-	static {
-		this.styles = [gt, o`
-    :host { display: block; position: relative; background: var(--cc-video); aspect-ratio: 16 / 9; min-width: 0; overflow: hidden; border-radius: var(--cc-radius-1); }
-    :host([maximized]) { aspect-ratio: auto; height: 100%; }
-    .hit { position: absolute; inset: 0; background: none; border: 0; padding: 0; border-radius: 0; min-height: 0; width: 100%; height: 100%; }
-    video, img, canvas, ::slotted(*) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: var(--cc-video); }
-    :host([selected]) .ring { position: absolute; inset: 0; box-shadow: inset 0 0 0 2px var(--cc-select); pointer-events: none; z-index: 3; }
-    .bar { position: absolute; left: 0; right: 0; top: 0; display: flex; justify-content: space-between; gap: 4px; padding: 4px; pointer-events: none; z-index: 2; }
-    .tag { background: rgba(0,0,0,.72); font-size: var(--cc-fs-xs); line-height: 20px; height: 20px; padding: 0 6px; border-radius: var(--cc-radius-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-    .name { color: var(--cc-text); max-width: 60%; }
-    .st-live { color: var(--cc-live); } .st-rec { color: var(--cc-rec); }
-    .st-pending { color: var(--cc-pending); } .st-off { color: var(--cc-offline); } .st-none { color: var(--cc-text-2); }
-    .demo { position: absolute; left: 4px; bottom: 4px; background: var(--cc-demo); color: #000; font-size: var(--cc-fs-xs); font-weight: 600; padding: 0 6px; line-height: 18px; border-radius: var(--cc-radius-1); z-index: 2; }
-    .msg { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 8px; font-size: var(--cc-fs-xs); color: var(--cc-text-2); z-index: 1; pointer-events: none; }
-    .snd, .max { width: 40px; height: 40px; min-height: 40px; padding: 0; display: grid; place-items: center; color: var(--cc-text); }
-    .snd svg, .max svg { width: 22px; height: 22px; }
-    .snd[aria-pressed="true"] { color: var(--cc-select); }
-    video { background: #000; }
-    .snd { position: absolute; left: 2px; bottom: 2px; z-index: 4; background: rgba(0,0,0,.6); border: 0; }
-    .max { position: absolute; right: 2px; bottom: 2px; z-index: 4; background: rgba(0,0,0,.6); border: 0; }
-    .hatch { background: repeating-linear-gradient(45deg, var(--cc-gap) 0 2px, transparent 2px 6px); }
-  `];
-	}
-	desiredStream() {
-		return this.cam ? this.maximized || !this.cam.hasSub ? this.cam.name : `${this.cam.name}_sub` : "";
-	}
-	updated(e) {
-		let t = this.renderRoot.querySelector("video"), n = this.sound && !this.playback;
-		t && t.muted === n && (t.muted = !n);
-		let r = !this.playback && this.active && this.cam?.online !== !1;
-		if (this.source?.demo) {
-			this.syncDemo(r || this.playback);
-			return;
-		}
-		let i = this.desiredStream();
-		r ? (!this.player || i !== this.stream || e.has("source")) && this.startLive(i) : this.stopLive();
-	}
-	disconnectedCallback() {
-		super.disconnectedCallback(), this.stopLive(), cancelAnimationFrame(this.demoRaf);
-	}
-	startLive(e) {
-		this.stopLive();
-		let t = this.video;
-		t && (this.stream = e, this.player = new bt(t, () => this.source.liveSocketUrl(e), (e, t) => {
-			this.live = e, this.detail = t ?? "", e === "unsupported" && this.startSnapshots();
-		}), this.player.start());
-	}
-	stopLive() {
-		this.player?.stop(), this.player = void 0, this.stream = "", clearInterval(this.snapTimer), this.snapTimer = void 0, this.snap = "";
-	}
-	startSnapshots() {
-		clearInterval(this.snapTimer);
-		let e = () => {
-			this.snap = this.source.snapshotUrl(this.cam);
-		};
-		e(), this.snapTimer = window.setInterval(e, 1500);
-	}
-	syncDemo(e) {
-		if (cancelAnimationFrame(this.demoRaf), !e || !this.canvas) return;
-		let t = this.cam.online ? "live" : "error";
-		this.live !== t && (this.live = t);
-		let n = this.cam.name.length, r = () => {
-			let e = this.canvas;
-			e.width = 320, e.height = 180, this.cam.online && xt(e, this.label, this.playback ? "ukázkový záznam" : "ukázkový živý obraz", n, performance.now() / 1e3), this.playback || (this.demoRaf = requestAnimationFrame(() => setTimeout(r, 200)));
-		};
-		r();
-	}
-	status() {
-		if (this.cam?.online === !1) return P`<span class="tag st-off">⚠ Offline</span>`;
-		if (this.playback) return this.noRecording ? P`<span class="tag st-none">░ Bez záznamu</span>` : P`<span class="tag st-rec num">▶ ${this.playbackLabel}</span>`;
-		switch (this.live) {
-			case "live": return P`<span class="tag st-live">● Živě</span>`;
-			case "unsupported": return P`<span class="tag st-pending">◌ Snímky</span>`;
-			case "error": return P`<span class="tag st-off" title=${this.detail}>⚠ Obnovuji…</span>`;
-			default: return P`<span class="tag st-pending">◌ Připojuji…</span>`;
-		}
-	}
-	fire(e) {
-		this.dispatchEvent(new CustomEvent(e, {
-			bubbles: !0,
-			composed: !0
-		}));
-	}
-	render() {
-		let e = this.source?.demo;
-		return P`
-      ${e ? P`<canvas></canvas>` : P`<video muted playsinline autoplay disablepictureinpicture poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
-          ?hidden=${this.playback || this.live === "unsupported"}></video>`}
-      ${this.snap && !this.playback ? P`<img alt="" src=${this.snap} />` : I}
-      ${this.playback && !e ? P`<slot></slot>` : I}
-      ${this.playback && this.noRecording ? P`<div class="msg hatch"></div>` : I}
-      ${this.cam?.online === !1 ? P`<div class="msg">Kamera neodpovídá.</div>` : I}
-      <div class="bar"><span class="tag name" translate="no">${this.label}</span>${this.status()}</div>
-      ${e ? P`<span class="demo">DEMO</span>` : I}
-      <button class="hit" aria-label=${`${this.label}${this.selected ? ", vybraná" : ""}`} aria-pressed=${this.selected ? "true" : "false"}
-        @click=${() => this.fire("tile-select")} @dblclick=${() => this.fire("tile-maximize")}></button>
-      <div class="ring"></div>
-      ${this.selected && !e ? P`<button class="snd" aria-label=${this.sound ? "Vypnout zvuk" : "Zapnout zvuk"} aria-pressed=${this.sound ? "true" : "false"} @click=${() => this.fire("tile-sound")}>${this.sound ? Tt : wt}</button>` : I}
-      ${this.selected ? P`<button class="max" aria-label=${this.maximized ? "Zpět do mřížky" : "Maximalizovat"} @click=${() => this.fire("tile-maximize")}>${this.maximized ? Dt : Et}</button>` : I}
-    `;
-	}
-};
-z([L({ attribute: !1 })], Ot.prototype, "cam", void 0), z([L({ attribute: !1 })], Ot.prototype, "source", void 0), z([L()], Ot.prototype, "label", void 0), z([L({
-	type: Boolean,
-	reflect: !0
-})], Ot.prototype, "selected", void 0), z([L({
-	type: Boolean,
-	reflect: !0
-})], Ot.prototype, "maximized", void 0), z([L({ type: Boolean })], Ot.prototype, "playback", void 0), z([L({ type: Boolean })], Ot.prototype, "active", void 0), z([L()], Ot.prototype, "playbackLabel", void 0), z([L({ type: Boolean })], Ot.prototype, "noRecording", void 0), z([L({ type: Boolean })], Ot.prototype, "sound", void 0), z([R()], Ot.prototype, "live", void 0), z([R()], Ot.prototype, "detail", void 0), z([R()], Ot.prototype, "snap", void 0), z([Ne("video")], Ot.prototype, "video", void 0), z([Ne("canvas")], Ot.prototype, "canvas", void 0), Ot = z([ke("cc-tile")], Ot);
 // src/components/cc-timeline.ts
 var kt = class extends Oe {
 	constructor(...e) {
 		super(...e), this.start = 0, this.end = 3600, this.segments = [], this.ranges = [], this.reviews = [], this.cursor = 0, this.disabled = !1, this.detectionOff = !1, this.tz = "Europe/Prague", this.dragging = !1, this.dragTs = null;
 	}
 	static {
-		this.styles = [gt, o`
+		this.styles = [tt, o`
     :host { display: block; position: relative; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
     .wrap { position: relative; height: 80px; touch-action: none; cursor: pointer; border-radius: var(--cc-radius-1); }
     :host([disabled]) .wrap { cursor: default; opacity: .4; }
@@ -1524,7 +1528,7 @@ var kt = class extends Oe {
 		for (let e = Math.ceil(this.start / 300) * 300; e <= this.end; e += 300) {
 			let t = Math.round(this.x(e, n)) + .5;
 			if (i.beginPath(), i.moveTo(t, 64), i.lineTo(t, 68), i.stroke(), e % c === 0) {
-				let r = tt(e, this.tz), a = r.endsWith(":00") ? r : ":" + r.slice(3), o = i.measureText(a).width;
+				let r = Qe(e, this.tz), a = r.endsWith(":00") ? r : ":" + r.slice(3), o = i.measureText(a).width;
 				i.fillText(a, Math.min(n - o, Math.max(0, t - o / 2)), 67);
 			}
 		}
@@ -1562,7 +1566,7 @@ var kt = class extends Oe {
 		return P`<div class="wrap" role="slider" tabindex=${this.disabled ? -1 : 0}
         aria-label="Časová osa" aria-disabled=${this.disabled ? "true" : "false"}
         aria-valuemin=${this.start} aria-valuemax=${this.end} aria-valuenow=${Math.round(this.cursor)}
-        aria-valuetext=${`${et(this.cursor, this.tz)}, ${e ? "záznam" : "bez záznamu"}`}
+        aria-valuetext=${`${Ze(this.cursor, this.tz)}, ${e ? "záznam" : "bez záznamu"}`}
         @pointerdown=${this.down} @pointermove=${this.move} @pointerup=${this.up} @pointercancel=${this.up}
         @keydown=${this.key}>
       <canvas></canvas>
@@ -14496,7 +14500,7 @@ var Wl = class extends Oe {
 		e === this.loadedKey ? this.seekSeq !== this.appliedSeq && this.applySeek() : this.load(e), this.video && (this.video.playbackRate !== this.rate && (this.video.playbackRate = this.rate), this.video.muted !== this.muted && (this.video.muted = this.muted), this.ready && (this.playing && this.video.paused && this.video.play().catch(() => this.fire("state", "paused")), !this.playing && !this.video.paused && this.video.pause()));
 	}
 	load(e) {
-		if (this.destroy(), this.loadedKey = e, this.pieces = ut(this.segments, this.windowStart, this.windowEnd), !this.pieces.length) {
+		if (this.destroy(), this.loadedKey = e, this.pieces = Ct(this.segments, this.windowStart, this.windowEnd), !this.pieces.length) {
 			this.appliedSeq = this.seekSeq, this.fire("nodata", this.seekTo);
 			return;
 		}
@@ -14525,11 +14529,11 @@ var Wl = class extends Oe {
 	}
 	applySeek(e = !1) {
 		if (this.appliedSeq = this.seekSeq, !this.ready) return;
-		let t = dt(this.pieces, this.seekTo);
+		let t = wt(this.pieces, this.seekTo);
 		t === null ? (this.video.pause(), this.fire("nodata", this.seekTo)) : (this.video.currentTime = t, this.playing ? this.video.play().catch(() => this.fire("state", "paused")) : e && this.video.pause());
 	}
 	onTime() {
-		let e = ft(this.pieces, this.video.currentTime);
+		let e = Tt(this.pieces, this.video.currentTime);
 		e !== null && this.fire("time", e);
 	}
 	render() {
@@ -14558,7 +14562,7 @@ var Kl = class extends Oe {
 		super(...e), this.start = 0, this.end = 86400, this.winStart = 0, this.winEnd = 0, this.cursor = 0, this.now = 0, this.hourSet = /* @__PURE__ */ new Map(), this.lat = 50.08, this.lon = 14.42, this.tz = "Europe/Prague", this.dragTs = null;
 	}
 	static {
-		this.styles = [gt, o`
+		this.styles = [tt, o`
     :host { display: block; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
     .bar { touch-action: none; }
     .bar { position: relative; height: 44px; border-radius: var(--cc-radius-2); overflow: hidden; cursor: pointer; border: 1px solid var(--cc-line); }
@@ -14602,20 +14606,20 @@ var Kl = class extends Oe {
 		}));
 	}
 	render() {
-		let e = Xe(this.start, this.tz), t = Gl((this.start + this.end) / 2, this.lat, this.lon), n = e.filter((e) => e.hour % 3 == 0 && !e.repeat);
+		let e = qe(this.start, this.tz), t = Gl((this.start + this.end) / 2, this.lat, this.lon), n = e.filter((e) => e.hour % 3 == 0 && !e.repeat);
 		return P`
       <div class="bar" style="background:${this.gradient()}" role="slider" tabindex="0"
         aria-label="Den – výběr času" aria-valuemin=${this.start} aria-valuemax=${this.end} aria-valuenow=${this.cursor}
-        aria-valuetext=${tt(this.cursor, this.tz)}
+        aria-valuetext=${Qe(this.cursor, this.tz)}
         @pointerdown=${this.down} @pointermove=${this.move} @pointerup=${this.up} @pointercancel=${this.up}>
-        ${e.filter((e) => ht(this.hourSet, e.start, e.end) && e.start < this.now).map((e) => P`<div class="rec" style="left:${this.pct(e.start)}%;width:${this.pct(Math.min(e.end, this.now)) - this.pct(e.start)}%"></div>`)}
+        ${e.filter((e) => Ot(this.hourSet, e.start, e.end) && e.start < this.now).map((e) => P`<div class="rec" style="left:${this.pct(e.start)}%;width:${this.pct(Math.min(e.end, this.now)) - this.pct(e.start)}%"></div>`)}
         ${this.now < this.end ? P`<div class="future" style="left:${Math.max(0, this.pct(this.now))}%"></div>` : ""}
         ${t ? P`<span class="sun" style="left:${this.pct(t.rise)}%" aria-hidden="true">☀↑</span><span class="sun" style="left:${this.pct(t.set)}%" aria-hidden="true">☀↓</span>` : ""}
         ${(() => {
 			let e = this.dragTs === null ? this.winStart : this.dragTs - 1800, t = this.dragTs === null ? this.winEnd : this.dragTs + 1800;
 			return t > this.start && e < this.end ? P`<div class="win" style="left:${Math.max(0, this.pct(e))}%;width:${Math.min(100, this.pct(t)) - Math.max(0, this.pct(e))}%"></div>` : "";
 		})()}
-        ${this.dragTs === null ? "" : P`<span class="drag" style="left:${Math.min(92, Math.max(8, this.pct(this.dragTs)))}%">${tt(this.dragTs, this.tz)}</span>`}
+        ${this.dragTs === null ? "" : P`<span class="drag" style="left:${Math.min(92, Math.max(8, this.pct(this.dragTs)))}%">${Qe(this.dragTs, this.tz)}</span>`}
       </div>
       <div class="labels">${n.map((e) => P`<span style="left:${this.pct(e.start)}%">${e.label}</span>`)}<span style="left:100%">24</span></div>`;
 	}
@@ -14633,7 +14637,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 	4
 ], $ = class extends Oe {
 	constructor(...e) {
-		super(...e), this.narrow = !1, this.cams = [], this.cfg = { ...Pe }, this.selected = "", this.maximized = !1, this.mode = "live", this.days = [], this.dayIdx = 6, this.winStart = 0, this.seekGen = 0, this.cursor = 0, this.scrubTs = null, this.hourSet = /* @__PURE__ */ new Map(), this.segments = [], this.ranges = [], this.reviews = [], this.playing = !0, this.rate = 1, this.seekTo = 0, this.seekSeq = 0, this.playState = "", this.sound = !1, this.ptzOpen = !1, this.visible = !0, this.loadError = "", this.timeInput = !1, this.timeError = "", this.ptzError = "", this.ptzActive = null, this.configOpen = !1, this.exportOpen = !1, this.exp = {
+		super(...e), this.narrow = !1, this.cams = [], this.cfg = { ...lt }, this.selected = "", this.maximized = !1, this.mode = "live", this.days = [], this.dayIdx = 6, this.winStart = 0, this.seekGen = 0, this.cursor = 0, this.scrubTs = null, this.hourSet = /* @__PURE__ */ new Map(), this.segments = [], this.ranges = [], this.reviews = [], this.playing = !0, this.rate = 1, this.seekTo = 0, this.seekSeq = 0, this.playState = "", this.sound = !1, this.ptzOpen = !1, this.visible = !0, this.loadError = "", this.timeInput = !1, this.timeError = "", this.ptzError = "", this.ptzActive = null, this.configOpen = !1, this.exportOpen = !1, this.exp = {
 			phase: "edit",
 			pre: 120,
 			post: 300,
@@ -14641,7 +14645,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 			got: 0,
 			total: null
 		}, this.jobs = [], this.exportsOpen = !1, this.summaryCache = /* @__PURE__ */ new Map(), this.loadSeq = 0, this.onVis = () => {
-			this.visible = document.visibilityState === "visible", this.visible && this.source && (this.days = Qe(this.source.now(), this.tz));
+			this.visible = document.visibilityState === "visible", this.visible && this.source && (this.days = Ye(this.source.now(), this.tz));
 		}, this.onTime = (e) => {
 			this.scrubTs === null && (this.cursor = e.detail);
 		}, this.onEnded = () => {
@@ -14685,7 +14689,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 				error: void 0
 			};
 			try {
-				let i = await this.source.recordings(e.name, n - 15, r + 15), a = pt(t, this.exp.pre, this.exp.post, it(i), this.source.now());
+				let i = await this.source.recordings(e.name, n - 15, r + 15), a = Et(t, this.exp.pre, this.exp.post, _t(i), this.source.now());
 				this.exp = {
 					...this.exp,
 					phase: "edit",
@@ -14761,7 +14765,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 		};
 	}
 	static {
-		this.styles = [gt, o`
+		this.styles = [tt, o`
     :host { display: block; min-height: 100vh; min-height: 100dvh; background: var(--cc-bg); overflow-x: clip; }
     .app { display: grid; grid-template-columns: minmax(0, 1fr); padding: 0 max(8px, var(--cc-safe-r)) calc(8px + var(--cc-safe-b)) max(8px, var(--cc-safe-l)); gap: 8px; max-width: 1600px; margin: 0 auto; }
     header { display: flex; align-items: center; gap: 8px; min-height: 44px; padding-top: var(--cc-safe-t); }
@@ -14834,7 +14838,15 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
     .card .meta span { color: var(--cc-text-2); font-size: var(--cc-fs-s); }
     .card .playbig { position: absolute; inset: 0; margin: auto; width: 64px; height: 64px; border-radius: 50%; background: rgba(0,0,0,.55); border: 0; color: var(--cc-text); display: grid; place-items: center; }
     .card .playbig svg { width: 30px; height: 30px; }
-    .card .viewer { display: block; background: #000; }
+    .card .viewer { display: block; background: #000; position: relative; }
+    .vstage { position: relative; }
+    .vload { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--cc-text-2); font-size: var(--cc-fs-s); pointer-events: none; }
+    .spinner { width: 34px; height: 34px; border-radius: 50%; border: 3px solid var(--cc-line); border-top-color: var(--cc-select); animation: ccspin .9s linear infinite; }
+    @keyframes ccspin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.5s; } }
+    .vsnd { position: absolute; left: 4px; bottom: 4px; width: 40px; height: 40px; min-height: 40px; padding: 0; display: grid; place-items: center; background: rgba(0,0,0,.6); border: 0; color: var(--cc-text); z-index: 2; }
+    .vsnd svg { width: 22px; height: 22px; }
+    .vsnd[aria-pressed="true"] { color: var(--cc-select); }
     .card .viewer video { width: 100%; aspect-ratio: 16 / 9; display: block; background: #000; }
     .vbar { display: flex; align-items: center; gap: 6px; padding: 6px; background: var(--cc-surface-2); }
     .vbar button { min-width: 44px; min-height: 40px; padding: 0 8px; display: grid; place-items: center; }
@@ -14879,7 +14891,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
   `];
 	}
 	connectedCallback() {
-		super.connectedCallback(), document.addEventListener("visibilitychange", this.onVis), window.addEventListener("keydown", this.onKey), this.isDemo() && !this.source && this.init(new Ve());
+		super.connectedCallback(), document.addEventListener("visibilitychange", this.onVis), window.addEventListener("keydown", this.onKey), this.isDemo() && !this.source && this.init(new gt());
 	}
 	disconnectedCallback() {
 		super.disconnectedCallback(), document.removeEventListener("visibilitychange", this.onVis), window.removeEventListener("keydown", this.onKey), clearInterval(this.demoTimer), this.exportAbort?.abort(), clearTimeout(this.jobsTimer), this.exp.url && (URL.revokeObjectURL(this.exp.url), this.exp = {
@@ -14891,7 +14903,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 		return new URLSearchParams(location.search).has("demo");
 	}
 	updated(e) {
-		e.has("hass") && this.hass && (!this.source && !this.isDemo() ? this.init(new Ie(this.hass, String(this.panel?.config?.frigate_instance ?? "frigate"))) : this.source instanceof Ie && this.source.setHass(this.hass));
+		e.has("hass") && this.hass && (!this.source && !this.isDemo() ? this.init(new dt(this.hass, String(this.panel?.config?.frigate_instance ?? "frigate"))) : this.source instanceof dt && this.source.setHass(this.hass));
 	}
 	async init(e) {
 		this.source = e;
@@ -14901,7 +14913,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 				...this.exp,
 				pre: t.export.pre,
 				post: t.export.post
-			}, this.selected = this.slotCams()[0]?.name ?? "", this.days = Qe(e.now(), e.tz), n.length || (this.loadError = "Nenašel jsem žádné kamery z integrace Frigate."), this.loadSummary(), this.pollJobs();
+			}, this.selected = this.slotCams()[0]?.name ?? "", this.days = Ye(e.now(), e.tz), n.length || (this.loadError = "Nenašel jsem žádné kamery z integrace Frigate."), this.loadSummary(), this.pollJobs();
 		} catch (e) {
 			this.loadError = `Nepodařilo se načíst kamery z Frigate: ${e instanceof Error ? e.message : e}`;
 		}
@@ -14932,7 +14944,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 		let t = this.summaryCache.get(e);
 		if (t && Date.now() - t.at < 6e4) this.hourSet = t.set;
 		else try {
-			let t = mt(await this.source.summary(e));
+			let t = Dt(await this.source.summary(e));
 			this.summaryCache.set(e, {
 				at: Date.now(),
 				set: t
@@ -14946,19 +14958,19 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 		try {
 			let [i, a] = await Promise.all([this.source.recordings(n, t.start - 15, t.end + 15), this.source.reviews(n, t.start, t.end).catch(() => [])]);
 			if (r !== this.loadSeq) return;
-			this.segments = i, this.ranges = it(i), this.reviews = a, this.loadError = "", e && this.checkCoverage();
+			this.segments = i, this.ranges = _t(i), this.reviews = a, this.loadError = "", e && this.checkCoverage();
 		} catch (e) {
 			r === this.loadSeq && (this.loadError = `Záznamy se nepodařilo načíst (${e instanceof Error ? e.message : e}). Zkuste to znovu.`);
 		}
 	}
 	checkCoverage() {
-		if (at(this.ranges, this.cursor)) {
+		if (vt(this.ranges, this.cursor)) {
 			this.notice = void 0;
 			return;
 		}
-		let e = ot(this.ranges, this.cursor), t = e.after ?? e.before, n = this.camTitle(this.cam());
+		let e = yt(this.ranges, this.cursor), t = e.after ?? e.before, n = this.camTitle(this.cam());
 		this.notice = t === null ? { text: `${n} nemá v této hodině záznam.` } : {
-			text: `${n} nemá v ${et(this.cursor, this.tz)} záznam, nejbližší ${et(t, this.tz)}.`,
+			text: `${n} nemá v ${Ze(this.cursor, this.tz)} záznam, nejbližší ${Ze(t, this.tz)}.`,
 			target: t
 		}, this.playing = !1;
 	}
@@ -14980,10 +14992,10 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 		let n = this.locate(e);
 		this.cursor = e, this.scrubTs = null, t !== void 0 && (this.playing = t), this.seekTo = e, this.seekSeq++;
 		let r = ++this.seekGen;
-		(n || !this.segments.length) && await this.loadHour(!1), r === this.seekGen && (at(this.ranges, e) ? (this.notice = void 0, t === void 0 && (this.playing = !0)) : this.checkCoverage(), this.seekTo = e, this.seekSeq++);
+		(n || !this.segments.length) && await this.loadHour(!1), r === this.seekGen && (vt(this.ranges, e) ? (this.notice = void 0, t === void 0 && (this.playing = !0)) : this.checkCoverage(), this.seekTo = e, this.seekSeq++);
 	}
 	setMode(e) {
-		e !== this.mode && this.source && (e === "record" ? (this.ptzOpen = !1, this.days = Qe(this.source.now(), this.tz), this.seek(this.cursor || this.source.now() - 60, !0)) : (this.mode = "live", this.notice = void 0, this.playing = !1));
+		e !== this.mode && this.source && (e === "record" ? (this.ptzOpen = !1, this.days = Ye(this.source.now(), this.tz), this.seek(this.cursor || this.source.now() - 60, !0)) : (this.mode = "live", this.notice = void 0, this.playing = !1));
 	}
 	selectCam(e) {
 		e && e !== this.selected && (this.selected = e, this.playState = "", this.segments = [], this.ranges = [], this.reviews = [], this.loadSummary(), this.mode === "record" && this.loadHour(!0).then(() => {
@@ -14993,7 +15005,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 	pickDay(e) {
 		let t = this.days[e];
 		if (!t) return;
-		let n = Xe(t.start, this.tz), r = this.days[this.dayIdx], i = r ? Math.max(0, this.cursor - r.start) : 0, a = t.start + Math.min(i, t.end - t.start - 1), o = n.filter((e) => ht(this.hourSet, e.start, e.end)), s = o.some((e) => a >= e.start && a < e.end) || !o.length ? a : o[o.length - 1].start + 1800;
+		let n = qe(t.start, this.tz), r = this.days[this.dayIdx], i = r ? Math.max(0, this.cursor - r.start) : 0, a = t.start + Math.min(i, t.end - t.start - 1), o = n.filter((e) => Ot(this.hourSet, e.start, e.end)), s = o.some((e) => a >= e.start && a < e.end) || !o.length ? a : o[o.length - 1].start + 1800;
 		this.pickTime(s);
 	}
 	pickTime(e) {
@@ -15015,7 +15027,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 		}, 3e3)) : this.seek(c, !0);
 	}
 	nextRange() {
-		let e = st(this.ranges, this.cursor);
+		let e = bt(this.ranges, this.cursor);
 		if (e !== null) this.seek(e, !0);
 		else {
 			let e = this.hour();
@@ -15023,7 +15035,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 		}
 	}
 	prevRange() {
-		let e = ct(this.ranges, this.cursor);
+		let e = xt(this.ranges, this.cursor);
 		if (e !== null) this.seek(e, !0);
 		else {
 			let e = this.hour();
@@ -15031,22 +15043,22 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 		}
 	}
 	async findAcrossHours(e, t) {
-		let n = this.days.flatMap((e) => Xe(e.start, this.tz)), r = (t > 0 ? n.filter((t) => t.start >= e) : n.filter((t) => t.end <= e + 1).reverse()).find((e) => ht(this.hourSet, e.start, e.end));
+		let n = this.days.flatMap((e) => qe(e.start, this.tz)), r = (t > 0 ? n.filter((t) => t.start >= e) : n.filter((t) => t.end <= e + 1).reverse()).find((e) => Ot(this.hourSet, e.start, e.end));
 		if (!r) {
 			this.playing = !1;
 			return;
 		}
 		await this.seek(t > 0 ? r.start : r.end - 1, !1);
-		let i = t > 0 ? at(this.ranges, r.start) ? r.start : st(this.ranges, r.start) : ct(this.ranges, r.end);
+		let i = t > 0 ? vt(this.ranges, r.start) ? r.start : bt(this.ranges, r.start) : xt(this.ranges, r.end);
 		i !== null && this.seek(i, !0);
 	}
 	demoTick() {
 		if (this.mode !== "record" || !this.playing || this.notice) return;
 		let e = this.cursor + .25 * this.rate, t = this.hour();
 		if (t && e >= t.end) this.onEnded();
-		else if (at(this.ranges, e)) this.cursor = e;
+		else if (vt(this.ranges, e)) this.cursor = e;
 		else {
-			let e = st(this.ranges, this.cursor);
+			let e = bt(this.ranges, this.cursor);
 			if (e !== null && t && e < t.end) {
 				this.cursor = e;
 				return;
@@ -15129,7 +15141,9 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 			rate: 1,
 			paused: !0,
 			t: 0,
-			d: e.end - e.start
+			d: e.end - e.start,
+			loading: !0,
+			sound: !1
 		}, await this.updateComplete;
 		let n = this.viewerVideo();
 		n && n.play().catch(() => {
@@ -15168,7 +15182,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 		}).catch(() => this.thumbs.delete(e.id)));
 	}
 	fileName(e, t) {
-		return `${this.camTitle(e).normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || e.name}_${nt(t, this.tz)}.mp4`;
+		return `${this.camTitle(e).normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || e.name}_${$e(t, this.tz)}.mp4`;
 	}
 	render() {
 		if (!this.source) return P`<div class="app"><header><h1>Kamery</h1></header><p>Načítám…</p></div>`;
@@ -15200,7 +15214,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
             @tile-sound=${() => {
 				this.sound = !this.sound;
 			}}
-            .playbackLabel=${et(this.scrubTs ?? this.cursor, this.tz)} ?noRecording=${r && !!this.notice}
+            .playbackLabel=${Ze(this.scrubTs ?? this.cursor, this.tz)} ?noRecording=${r && !!this.notice}
             @tile-select=${() => this.selectCam(e.name)}
             @tile-maximize=${() => {
 				this.selectCam(e.name), this.maximized = !this.maximized;
@@ -15256,7 +15270,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
               @keydown=${(e) => {
 			e.key === "Enter" && this.submitTime(e.target.value), e.key === "Escape" && (this.timeInput = !1);
 		}}
-              @blur=${() => this.timeInput = !1} />` : P`<button class="time" aria-label=${`Čas ${et(r, this.tz)}, zadat jiný`} @click=${this.openTimeInput}>${et(r, this.tz)}</button>` : P`<span class="time" style="color:var(--cc-disabled)">--:--:--</span>`}
+              @blur=${() => this.timeInput = !1} />` : P`<button class="time" aria-label=${`Čas ${Ze(r, this.tz)}, zadat jiný`} @click=${this.openTimeInput}>${Ze(r, this.tz)}</button>` : P`<span class="time" style="color:var(--cc-disabled)">--:--:--</span>`}
         <button class="exportbtn" ?disabled=${!e} @click=${this.openExport}>⇩ Export</button>
       </div>
       ${this.timeError ? P`<div class="err" role="alert">${this.timeError}</div>` : I}
@@ -15291,7 +15305,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 	submitTime(e) {
 		let t = this.days[this.dayIdx];
 		if (!t) return;
-		let n = rt(e, t.start, this.tz);
+		let n = et(e, t.start, this.tz);
 		n === null ? this.timeError = `Čas „${e}“ neexistuje, zadejte 00:00:00 až 23:59:59.` : (this.timeInput = !1, this.timeError = "", this.seek(n, !0));
 	}
 	renderDayBar() {
@@ -15306,7 +15320,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 	renderDays(e) {
 		return P`<div class="section ${e ? "" : "off"}"><div class="days" role="radiogroup" aria-label="Den">
       ${this.days.map((t, n) => {
-			let r = ht(this.hourSet, t.start, t.end), i = e && n === this.dayIdx, a = Ge(t.start + 43200, this.tz);
+			let r = Ot(this.hourSet, t.start, t.end), i = e && n === this.dayIdx, a = He(t.start + 43200, this.tz);
 			return P`<button class="cell ${r ? "avail" : "empty"}" role="radio" aria-checked=${i ? "true" : "false"}
           aria-label=${`${t.label} ${a.day}. ${a.month}.${t.isToday ? ", dnes" : ""}${r ? "" : ", bez záznamu"}`}
           ?disabled=${!r && !i} @click=${() => this.pickDay(n)}>${t.label}<small>${t.isToday ? "dnes" : ""}</small></button>`;
@@ -15323,9 +15337,9 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 			e.preventDefault(), this.closeExport();
 		}}>
       <h2>Export záznamu: ${this.camTitle(e)}</h2>
-      <div class="field"><span>Začátek</span><span class="num">${et(t.marked - t.pre, this.tz)} (−${r(t.pre)})</span></div>${i("pre")}
-      <div class="field"><span>Konec</span><span class="num">${et(n?.end ?? t.marked + t.post, this.tz)} (+${r(n ? n.end - t.marked : t.post)}${n && n.end < t.marked + t.post ? ", omezeno na aktuální čas" : ""})</span></div>${i("post")}
-      <p class="num info">Označený čas ${et(t.marked, this.tz)}. ${n ? `Délka ${r(n.total)}${n.covered < n.total - 5 ? `, záznam pokrývá ${r(n.covered)} (mezery budou ve videu vynechány)` : ""}.` : ""}</p>
+      <div class="field"><span>Začátek</span><span class="num">${Ze(t.marked - t.pre, this.tz)} (−${r(t.pre)})</span></div>${i("pre")}
+      <div class="field"><span>Konec</span><span class="num">${Ze(n?.end ?? t.marked + t.post, this.tz)} (+${r(n ? n.end - t.marked : t.post)}${n && n.end < t.marked + t.post ? ", omezeno na aktuální čas" : ""})</span></div>${i("post")}
+      <p class="num info">Označený čas ${Ze(t.marked, this.tz)}. ${n ? `Délka ${r(n.total)}${n.covered < n.total - 5 ? `, záznam pokrývá ${r(n.covered)} (mezery budou ve videu vynechány)` : ""}.` : ""}</p>
       <div class="xstatus" role="status">
         ${n && !n.ok && t.phase === "edit" ? P`<p class="err">⚠ ${{
 			no_recording: "V tomto rozsahu není žádný záznam.",
@@ -15358,7 +15372,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 	renderViewer(e, t) {
 		let n = e.d ? Math.min(100, e.t / e.d * 100) : 0;
 		return P`<div class="viewer">
-      <video playsinline preload="auto" poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" src=${e.url}
+      <div class="vstage"><video playsinline preload="auto" .muted=${!e.sound} poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" src=${e.url}
         @loadedmetadata=${(t) => {
 			let n = t.target;
 			n.playbackRate = e.rate, this.viewer = {
@@ -15379,6 +15393,24 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 				paused: !1
 			};
 		}}
+        @playing=${() => {
+			this.viewer &&= {
+				...this.viewer,
+				loading: !1
+			};
+		}}
+        @waiting=${() => {
+			this.viewer &&= {
+				...this.viewer,
+				loading: !0
+			};
+		}}
+        @canplay=${(e) => {
+			this.viewer && e.target.paused && (this.viewer = {
+				...this.viewer,
+				loading: !1
+			});
+		}}
         @pause=${() => {
 			this.viewer &&= {
 				...this.viewer,
@@ -15388,9 +15420,18 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
         @error=${() => {
 			this.viewer &&= {
 				...this.viewer,
-				err: !0
+				err: !0,
+				loading: !1
 			};
 		}}></video>
+      ${e.loading && !e.err ? P`<div class="vload" role="status" aria-label="Načítám video"><span class="spinner"></span><span>Načítám…</span></div>` : I}
+      <button class="vsnd" aria-label=${e.sound ? "Vypnout zvuk" : "Zapnout zvuk"} aria-pressed=${e.sound ? "true" : "false"}
+        @click=${() => {
+			this.viewer &&= {
+				...this.viewer,
+				sound: !this.viewer.sound
+			};
+		}}>${e.sound ? at : it}</button></div>
       ${e.err ? P`<p class="err verr">⚠ Video nejde v tomto zařízení přehrát. Stáhněte ho tlačítkem ⇩ Stáhnout.</p>` : I}
       <div class="vbar">
         <button aria-label=${e.paused ? "Přehrát" : "Pauza"} @click=${() => this.togglePlay()}>${e.paused ? Zl : Ql}</button>
@@ -15408,7 +15449,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 	}
 	renderExports() {
 		let e = (e) => `${(e / 1048576).toFixed(1).replace(".", ",")} MB`, t = (e) => `${Math.floor(e / 60)}:${String(Math.round(e % 60)).padStart(2, "0")}`, n = (e) => {
-			let t = Ge(e, this.tz);
+			let t = He(e, this.tz);
 			return `${t.day}. ${t.month}. ${t.year}`;
 		};
 		return P`<section class="exports" aria-label="Exporty">
@@ -15422,7 +15463,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
             <span class="dur num">${t(r.end - r.start)}</span></div>`}
           <div class="meta">
             <b translate="no">${r.title || r.camera}</b>
-            <span class="num">${n(r.start)} · ${et(r.start, this.tz)}–${et(r.end, this.tz)}</span>
+            <span class="num">${n(r.start)} · ${Ze(r.start, this.tz)}–${Ze(r.end, this.tz)}</span>
             <span class="num st">${r.status === "done" ? e(r.bytes) : r.status === "error" ? P`<span class="err">⚠ ${r.error}</span>` : r.status === "running" ? `◌ Exportuji… ${e(r.bytes)}` : "◌ Ve frontě"}</span>
           </div>
           <div class="acts">
