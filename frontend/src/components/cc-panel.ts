@@ -176,6 +176,10 @@ export class FrigateCctvPanel extends LitElement {
     .card .acts { display: flex; gap: 6px; padding: 6px 10px 10px; }
     .card .acts .primary { flex: 1; }
     .empty { color: var(--cc-text-2); }
+    #export .info { min-height: 2.9em; margin: 4px 0; }
+    .xstatus { min-height: 5.6em; }
+    .xstatus p { margin: 4px 0; }
+    .xstatus .dim { color: var(--cc-text-3); }
     .jobs { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
     .jobs li { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; padding: 8px; background: var(--cc-surface-2); border-radius: var(--cc-radius-2); }
     .jobs .js { grid-column: 1; color: var(--cc-text-2); font-size: var(--cc-fs-s); }
@@ -495,10 +499,13 @@ export class FrigateCctvPanel extends LitElement {
       this.exp = { ...this.exp, phase: "error", error: `Nelze ověřit dostupnost záznamu (${err instanceof Error ? err.message : err}). Server může být nedostupný.` };
     }
   };
+  private planTimer?: number;
   private adjExport(which: "pre" | "post", d: number) {
     const v = Math.max(0, Math.min(3600, this.exp[which] + d));
     this.exp = { ...this.exp, [which]: v };
-    this.planExport();
+    // Re-check after the taps settle; the previous result stays visible meanwhile.
+    clearTimeout(this.planTimer);
+    this.planTimer = window.setTimeout(this.planExport, 400);
   }
   private runExport = async () => {
     const c = this.cam(); const p = this.exp.plan;
@@ -785,11 +792,13 @@ export class FrigateCctvPanel extends LitElement {
       <h2>Export záznamu: ${this.camTitle(c)}</h2>
       <div class="field"><span>Začátek</span><span class="num">${formatHMS(e.marked - e.pre, this.tz)} (−${fmtDur(e.pre)})</span></div>${adj("pre")}
       <div class="field"><span>Konec</span><span class="num">${formatHMS(p?.end ?? e.marked + e.post, this.tz)} (+${fmtDur(p ? p.end - e.marked : e.post)}${p && p.end < e.marked + e.post ? ", omezeno na aktuální čas" : ""})</span></div>${adj("post")}
-      <p class="num">Označený čas ${formatHMS(e.marked, this.tz)}. ${p ? `Délka ${fmtDur(p.total)}${p.covered < p.total - 5 ? `, záznam pokrývá ${fmtDur(p.covered)} (mezery budou ve videu vynechány)` : ""}.` : ""}</p>
-      ${p && !p.ok && e.phase === "edit" ? html`<p class="err" role="alert">⚠ ${reason[p.reason ?? ""] ?? "Export nejde připravit."}</p>` : nothing}
-      ${e.phase === "checking" ? html`<p role="status">Ověřuji dostupnost záznamu…</p>` : nothing}
-      ${e.phase === "error" ? html`<p class="err" role="alert">⚠ ${e.error}</p>` : nothing}
-      ${e.phase === "queued" ? this.renderJobLine(this.jobs.find((j) => j.id === e.jobId)) : nothing}
+      <p class="num info">Označený čas ${formatHMS(e.marked, this.tz)}. ${p ? `Délka ${fmtDur(p.total)}${p.covered < p.total - 5 ? `, záznam pokrývá ${fmtDur(p.covered)} (mezery budou ve videu vynechány)` : ""}.` : ""}</p>
+      <div class="xstatus" role="status">
+        ${p && !p.ok && e.phase === "edit" ? html`<p class="err">⚠ ${reason[p.reason ?? ""] ?? "Export nejde připravit."}</p>` : nothing}
+        ${e.phase === "checking" ? html`<p class="dim">Ověřuji dostupnost záznamu…</p>` : nothing}
+        ${e.phase === "error" ? html`<p class="err">⚠ ${e.error}</p>` : nothing}
+        ${e.phase === "queued" ? this.renderJobLine(this.jobs.find((j) => j.id === e.jobId)) : nothing}
+      </div>
       <div class="actions">
         <button @click=${this.closeExport}>Zavřít</button>
         ${e.phase === "queued" ? html`<button @click=${() => { this.closeExport(); this.openExports(); }}>Přejít na exporty</button>`

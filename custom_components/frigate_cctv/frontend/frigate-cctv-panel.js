@@ -14847,6 +14847,10 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
     .card .acts { display: flex; gap: 6px; padding: 6px 10px 10px; }
     .card .acts .primary { flex: 1; }
     .empty { color: var(--cc-text-2); }
+    #export .info { min-height: 2.9em; margin: 4px 0; }
+    .xstatus { min-height: 5.6em; }
+    .xstatus p { margin: 4px 0; }
+    .xstatus .dim { color: var(--cc-text-3); }
     .jobs { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
     .jobs li { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; padding: 8px; background: var(--cc-surface-2); border-radius: var(--cc-radius-2); }
     .jobs .js { grid-column: 1; color: var(--cc-text-2); font-size: var(--cc-fs-s); }
@@ -15076,7 +15080,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 		this.exp = {
 			...this.exp,
 			[e]: n
-		}, this.planExport();
+		}, clearTimeout(this.planTimer), this.planTimer = window.setTimeout(this.planExport, 400);
 	}
 	async downloadJob(e) {
 		if (this.source) try {
@@ -15321,15 +15325,17 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
       <h2>Export záznamu: ${this.camTitle(e)}</h2>
       <div class="field"><span>Začátek</span><span class="num">${et(t.marked - t.pre, this.tz)} (−${r(t.pre)})</span></div>${i("pre")}
       <div class="field"><span>Konec</span><span class="num">${et(n?.end ?? t.marked + t.post, this.tz)} (+${r(n ? n.end - t.marked : t.post)}${n && n.end < t.marked + t.post ? ", omezeno na aktuální čas" : ""})</span></div>${i("post")}
-      <p class="num">Označený čas ${et(t.marked, this.tz)}. ${n ? `Délka ${r(n.total)}${n.covered < n.total - 5 ? `, záznam pokrývá ${r(n.covered)} (mezery budou ve videu vynechány)` : ""}.` : ""}</p>
-      ${n && !n.ok && t.phase === "edit" ? P`<p class="err" role="alert">⚠ ${{
+      <p class="num info">Označený čas ${et(t.marked, this.tz)}. ${n ? `Délka ${r(n.total)}${n.covered < n.total - 5 ? `, záznam pokrývá ${r(n.covered)} (mezery budou ve videu vynechány)` : ""}.` : ""}</p>
+      <div class="xstatus" role="status">
+        ${n && !n.ok && t.phase === "edit" ? P`<p class="err">⚠ ${{
 			no_recording: "V tomto rozsahu není žádný záznam.",
 			too_long: "Export může mít nejvýš 60 minut.",
 			empty: "Rozsah je prázdný."
 		}[n.reason ?? ""] ?? "Export nejde připravit."}</p>` : I}
-      ${t.phase === "checking" ? P`<p role="status">Ověřuji dostupnost záznamu…</p>` : I}
-      ${t.phase === "error" ? P`<p class="err" role="alert">⚠ ${t.error}</p>` : I}
-      ${t.phase === "queued" ? this.renderJobLine(this.jobs.find((e) => e.id === t.jobId)) : I}
+        ${t.phase === "checking" ? P`<p class="dim">Ověřuji dostupnost záznamu…</p>` : I}
+        ${t.phase === "error" ? P`<p class="err">⚠ ${t.error}</p>` : I}
+        ${t.phase === "queued" ? this.renderJobLine(this.jobs.find((e) => e.id === t.jobId)) : I}
+      </div>
       <div class="actions">
         <button @click=${this.closeExport}>Zavřít</button>
         ${t.phase === "queued" ? P`<button @click=${() => {

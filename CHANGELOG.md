@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3 – 2026-12-12
+
+- Dialog exportu už neskáče: řádek stavu má pevnou výšku a ověření dostupnosti proběhne až po dokončení klepání na ±.
+
 ## 0.3.2 – 2026-12-12
 
 - Přehrávání exportu se spustí hned prvním klepnutím na ▶ (v aplikaci HA zůstávalo černé). Video se ovládá jen tlačítky pod ním; posuvník zůstává.
