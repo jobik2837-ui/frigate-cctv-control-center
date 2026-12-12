@@ -692,6 +692,14 @@ var Ne = {
 	async authHeader() {
 		return this.hass.auth.expired && await this.hass.auth.refreshAccessToken(), { Authorization: `Bearer ${this.hass.auth.data.access_token}` };
 	}
+	async exportUrl(e, t, n) {
+		let r = `/api/frigate/${this.instance}/recording/${encodeURIComponent(e)}/start/${Math.floor(t)}/end/${Math.ceil(n)}`, i = await this.hass.callWS({
+			type: "auth/sign_path",
+			path: r,
+			expires: 300
+		});
+		return this.base() + i.path;
+	}
 	async exportClip(e, t, n, r, i) {
 		let a = await this.hass.fetchWithAuth(`/api/frigate/${this.instance}/recording/${encodeURIComponent(e)}/start/${Math.floor(t)}/end/${Math.ceil(n)}`, { signal: i });
 		if (!a.ok) throw Error(`HTTP ${a.status}`);
@@ -869,6 +877,9 @@ var Be = class {
 	}
 	async authHeader() {
 		return {};
+	}
+	async exportUrl() {
+		return null;
 	}
 	async exportClip(e, t, n, r, i) {
 		let a = Math.round((n - t) * 2e3);
@@ -1302,7 +1313,7 @@ function R(e, t, n, r) {
 // src/components/cc-tile.ts
 var xt = class extends De {
 	constructor(...e) {
-		super(...e), this.label = "", this.selected = !1, this.maximized = !1, this.playback = !1, this.active = !0, this.playbackLabel = "", this.noRecording = !1, this.live = "stopped", this.detail = "", this.snap = "", this.stream = "";
+		super(...e), this.label = "", this.selected = !1, this.maximized = !1, this.playback = !1, this.active = !0, this.playbackLabel = "", this.noRecording = !1, this.sound = !1, this.live = "stopped", this.detail = "", this.snap = "", this.stream = "";
 	}
 	static {
 		this.styles = [ht, o`
@@ -1318,6 +1329,7 @@ var xt = class extends De {
     .st-pending { color: var(--cc-pending); } .st-off { color: var(--cc-offline); } .st-none { color: var(--cc-text-2); }
     .demo { position: absolute; left: 4px; bottom: 4px; background: var(--cc-demo); color: #000; font-size: var(--cc-fs-xs); font-weight: 600; padding: 0 6px; line-height: 18px; border-radius: var(--cc-radius-1); z-index: 2; }
     .msg { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 8px; font-size: var(--cc-fs-xs); color: var(--cc-text-2); z-index: 1; pointer-events: none; }
+    .snd { position: absolute; left: 2px; bottom: 2px; z-index: 4; background: rgba(0,0,0,.6); border: 0; }
     .max { position: absolute; right: 2px; bottom: 2px; z-index: 4; background: rgba(0,0,0,.6); border: 0; }
     .hatch { background: repeating-linear-gradient(45deg, var(--cc-gap) 0 2px, transparent 2px 6px); }
   `];
@@ -1326,13 +1338,15 @@ var xt = class extends De {
 		return this.cam ? this.maximized || !this.cam.hasSub ? this.cam.name : `${this.cam.name}_sub` : "";
 	}
 	updated(e) {
-		let t = !this.playback && this.active && this.cam?.online !== !1;
+		let t = this.renderRoot.querySelector("video");
+		t && t.muted === this.sound && (t.muted = !this.sound);
+		let n = !this.playback && this.active && this.cam?.online !== !1;
 		if (this.source?.demo) {
-			this.syncDemo(t || this.playback);
+			this.syncDemo(n || this.playback);
 			return;
 		}
-		let n = this.desiredStream();
-		t ? (!this.player || n !== this.stream || e.has("source")) && this.startLive(n) : this.stopLive();
+		let r = this.desiredStream();
+		n ? (!this.player || r !== this.stream || e.has("source")) && this.startLive(r) : this.stopLive();
 	}
 	disconnectedCallback() {
 		super.disconnectedCallback(), this.stopLive(), cancelAnimationFrame(this.demoRaf);
@@ -1394,6 +1408,7 @@ var xt = class extends De {
       <button class="hit" aria-label=${`${this.label}${this.selected ? ", vybraná" : ""}`} aria-pressed=${this.selected ? "true" : "false"}
         @click=${() => this.fire("tile-select")} @dblclick=${() => this.fire("tile-maximize")}></button>
       <div class="ring"></div>
+      ${this.selected && !e ? P`<button class="snd" aria-label=${this.sound ? "Vypnout zvuk" : "Zapnout zvuk"} aria-pressed=${this.sound ? "true" : "false"} @click=${() => this.fire("tile-sound")}>${this.sound ? "🔊" : "🔇"}</button>` : F}
       ${this.selected ? P`<button class="max" aria-label=${this.maximized ? "Zpět do mřížky" : "Maximalizovat"} @click=${() => this.fire("tile-maximize")}>${this.maximized ? "⤡" : "⤢"}</button>` : F}
     `;
 	}
@@ -1404,7 +1419,7 @@ R([I({ attribute: !1 })], xt.prototype, "cam", void 0), R([I({ attribute: !1 })]
 })], xt.prototype, "selected", void 0), R([I({
 	type: Boolean,
 	reflect: !0
-})], xt.prototype, "maximized", void 0), R([I({ type: Boolean })], xt.prototype, "playback", void 0), R([I({ type: Boolean })], xt.prototype, "active", void 0), R([I()], xt.prototype, "playbackLabel", void 0), R([I({ type: Boolean })], xt.prototype, "noRecording", void 0), R([L()], xt.prototype, "live", void 0), R([L()], xt.prototype, "detail", void 0), R([L()], xt.prototype, "snap", void 0), R([Me("video")], xt.prototype, "video", void 0), R([Me("canvas")], xt.prototype, "canvas", void 0), xt = R([Oe("cc-tile")], xt);
+})], xt.prototype, "maximized", void 0), R([I({ type: Boolean })], xt.prototype, "playback", void 0), R([I({ type: Boolean })], xt.prototype, "active", void 0), R([I()], xt.prototype, "playbackLabel", void 0), R([I({ type: Boolean })], xt.prototype, "noRecording", void 0), R([I({ type: Boolean })], xt.prototype, "sound", void 0), R([L()], xt.prototype, "live", void 0), R([L()], xt.prototype, "detail", void 0), R([L()], xt.prototype, "snap", void 0), R([Me("video")], xt.prototype, "video", void 0), R([Me("canvas")], xt.prototype, "canvas", void 0), xt = R([Oe("cc-tile")], xt);
 // src/components/cc-timeline.ts
 var St = class extends De {
 	constructor(...e) {
@@ -14410,7 +14425,7 @@ Fl.defaultConfig = void 0, hn.KeySystemFormats, hn.KeySystems, hn.SubtitleStream
 // src/components/cc-playback.ts
 var Il = class extends De {
 	constructor(...e) {
-		super(...e), this.cam = "", this.windowStart = 0, this.windowEnd = 0, this.segments = [], this.seekTo = 0, this.seekSeq = 0, this.playing = !0, this.rate = 1, this.pieces = [], this.loadedKey = "", this.appliedSeq = -1, this.ready = !1;
+		super(...e), this.cam = "", this.windowStart = 0, this.windowEnd = 0, this.segments = [], this.seekTo = 0, this.seekSeq = 0, this.playing = !0, this.rate = 1, this.pieces = [], this.loadedKey = "", this.appliedSeq = -1, this.ready = !1, this.muted = !0;
 	}
 	static {
 		this.styles = o`
@@ -14439,7 +14454,7 @@ var Il = class extends De {
 	updated() {
 		if (!this.cam || !this.windowEnd) return;
 		let e = `${this.cam}|${this.windowStart}|${this.windowEnd}|${this.segments.length}`;
-		e === this.loadedKey ? this.seekSeq !== this.appliedSeq && this.applySeek() : this.load(e), this.video && (this.video.playbackRate !== this.rate && (this.video.playbackRate = this.rate), this.ready && (this.playing && this.video.paused && this.video.play().catch(() => this.fire("state", "paused")), !this.playing && !this.video.paused && this.video.pause()));
+		e === this.loadedKey ? this.seekSeq !== this.appliedSeq && this.applySeek() : this.load(e), this.video && (this.video.playbackRate !== this.rate && (this.video.playbackRate = this.rate), this.video.muted !== this.muted && (this.video.muted = this.muted), this.ready && (this.playing && this.video.paused && this.video.play().catch(() => this.fire("state", "paused")), !this.playing && !this.video.paused && this.video.pause()));
 	}
 	load(e) {
 		if (this.destroy(), this.loadedKey = e, this.pieces = lt(this.segments, this.windowStart, this.windowEnd), !this.pieces.length) {
@@ -14487,16 +14502,20 @@ var Il = class extends De {
       @ended=${() => this.fire("ended")}></video>`;
 	}
 };
-R([I({ attribute: !1 })], Il.prototype, "source", void 0), R([I()], Il.prototype, "cam", void 0), R([I({ type: Number })], Il.prototype, "windowStart", void 0), R([I({ type: Number })], Il.prototype, "windowEnd", void 0), R([I({ attribute: !1 })], Il.prototype, "segments", void 0), R([I({ type: Number })], Il.prototype, "seekTo", void 0), R([I({ type: Number })], Il.prototype, "seekSeq", void 0), R([I({ type: Boolean })], Il.prototype, "playing", void 0), R([I({ type: Number })], Il.prototype, "rate", void 0), R([Me("video")], Il.prototype, "video", void 0), Il = R([Oe("cc-playback")], Il);
+R([I({ attribute: !1 })], Il.prototype, "source", void 0), R([I()], Il.prototype, "cam", void 0), R([I({ type: Number })], Il.prototype, "windowStart", void 0), R([I({ type: Number })], Il.prototype, "windowEnd", void 0), R([I({ attribute: !1 })], Il.prototype, "segments", void 0), R([I({ type: Number })], Il.prototype, "seekTo", void 0), R([I({ type: Number })], Il.prototype, "seekSeq", void 0), R([I({ type: Boolean })], Il.prototype, "playing", void 0), R([I({ type: Number })], Il.prototype, "rate", void 0), R([Me("video")], Il.prototype, "video", void 0), R([I({ type: Boolean })], Il.prototype, "muted", void 0), Il = R([Oe("cc-playback")], Il);
 // src/components/cc-panel.ts
-var Ll = [
+function Ll() {
+	let e = window;
+	return !!(e.externalApp || e.webkit?.messageHandlers?.getExternalAuth);
+}
+var Rl = [
 	.5,
 	1,
 	2,
 	4
 ], $ = class extends De {
 	constructor(...e) {
-		super(...e), this.narrow = !1, this.cams = [], this.cfg = { ...Ne }, this.selected = "", this.maximized = !1, this.mode = "live", this.days = [], this.dayIdx = 6, this.hourIdx = 0, this.cursor = 0, this.scrubTs = null, this.hourSet = /* @__PURE__ */ new Map(), this.segments = [], this.ranges = [], this.reviews = [], this.playing = !0, this.rate = 1, this.seekTo = 0, this.seekSeq = 0, this.playState = "", this.visible = !0, this.loadError = "", this.timeInput = !1, this.timeError = "", this.ptzError = "", this.ptzActive = null, this.configOpen = !1, this.exportOpen = !1, this.exp = {
+		super(...e), this.narrow = !1, this.cams = [], this.cfg = { ...Ne }, this.selected = "", this.maximized = !1, this.mode = "live", this.days = [], this.dayIdx = 6, this.hourIdx = 0, this.cursor = 0, this.scrubTs = null, this.hourSet = /* @__PURE__ */ new Map(), this.segments = [], this.ranges = [], this.reviews = [], this.playing = !0, this.rate = 1, this.seekTo = 0, this.seekSeq = 0, this.playState = "", this.sound = !1, this.ptzOpen = !1, this.visible = !0, this.loadError = "", this.timeInput = !1, this.timeError = "", this.ptzError = "", this.ptzActive = null, this.configOpen = !1, this.exportOpen = !1, this.exp = {
 			phase: "edit",
 			pre: 120,
 			post: 300,
@@ -14573,6 +14592,18 @@ var Ll = [
 				total: null
 			};
 			try {
+				if (Ll()) {
+					let r = await this.source.exportUrl(e.name, t.start, t.end);
+					if (r) {
+						let e = document.createElement("a");
+						e.href = r, e.download = n, e.rel = "noopener", document.body.appendChild(e), e.click(), e.remove(), this.exp = {
+							...this.exp,
+							phase: "handed",
+							file: n
+						};
+						return;
+					}
+				}
 				let r = await this.source.exportClip(e.name, t.start, t.end, (e, t) => {
 					this.exp = {
 						...this.exp,
@@ -14646,7 +14677,8 @@ var Ll = [
     .grid.max cc-tile:not([maximized]) { display: none; }
     .grid.max cc-tile[maximized] { aspect-ratio: 16 / 9; height: auto; max-height: 75vh; }
     .controls { display: grid; gap: 8px; min-width: 0; align-content: start; }
-    .switch { display: grid; grid-template-columns: 1fr 1fr; max-width: 420px; width: 100%; }
+    .switch { display: grid; grid-template-columns: 1fr 1fr 1fr; max-width: 560px; width: 100%; }
+    .switch button[aria-pressed="true"].ctl { background: var(--cc-select); color: var(--cc-on-select); border-color: var(--cc-select); }
     .switch button { min-height: 48px; font-size: var(--cc-fs-m); font-weight: 600; background: var(--cc-surface); border-radius: 0; }
     .switch button:first-child { border-radius: var(--cc-radius-2) 0 0 var(--cc-radius-2); }
     .switch button:last-child { border-radius: 0 var(--cc-radius-2) var(--cc-radius-2) 0; }
@@ -14804,7 +14836,7 @@ var Ll = [
 		this.cursor = e, this.scrubTs = null, t !== void 0 && (this.playing = t), this.seekTo = e, this.seekSeq++, (n || !this.segments.length) && await this.loadHour(!1), it(this.ranges, e) ? (this.notice = void 0, t === void 0 && (this.playing = !0)) : this.checkCoverage(), this.seekTo = e, this.seekSeq++;
 	}
 	setMode(e) {
-		e !== this.mode && this.source && (e === "record" ? (this.days = Ze(this.source.now(), this.tz), this.seek(this.cursor || this.source.now() - 60, !0)) : (this.mode = "live", this.notice = void 0, this.playing = !1));
+		e !== this.mode && this.source && (e === "record" ? (this.ptzOpen = !1, this.days = Ze(this.source.now(), this.tz), this.seek(this.cursor || this.source.now() - 60, !0)) : (this.mode = "live", this.notice = void 0, this.playing = !1));
 	}
 	selectCam(e) {
 		e && e !== this.selected && (this.selected = e, this.playState = "", this.segments = [], this.ranges = [], this.reviews = [], this.loadSummary(), this.mode === "record" && this.loadHour(!0).then(() => {
@@ -14916,7 +14948,10 @@ var Ll = [
         ${e.map((e) => {
 			let n = e.name === this.selected, r = t && n;
 			return P`<cc-tile .cam=${e} .source=${this.source} .label=${this.camTitle(e)}
-            ?selected=${n} ?maximized=${n && this.maximized} ?playback=${r} ?active=${this.visible}
+            ?selected=${n} ?maximized=${n && this.maximized} ?playback=${r} ?active=${this.visible} ?sound=${n && this.sound && !r}
+            @tile-sound=${() => {
+				this.sound = !this.sound;
+			}}
             .playbackLabel=${$e(this.scrubTs ?? this.cursor, this.tz)} ?noRecording=${r && !!this.notice}
             @tile-select=${() => this.selectCam(e.name)}
             @tile-maximize=${() => {
@@ -14925,7 +14960,7 @@ var Ll = [
             ${r && !this.source.demo ? P`<cc-playback .source=${this.source} .cam=${e.name}
                 .windowStart=${this.hour()?.start ?? 0} .windowEnd=${this.hour()?.end ?? 0}
                 .segments=${this.segments} .seekTo=${this.seekTo} .seekSeq=${this.seekSeq}
-                ?playing=${this.playing && !this.notice && this.visible} .rate=${this.rate}
+                ?playing=${this.playing && !this.notice && this.visible} .rate=${this.rate} .muted=${!this.sound}
                 @time=${this.onTime} @ended=${this.onEnded} @nodata=${this.onNoData} @state=${(e) => {
 				this.playState = e.detail;
 			}}></cc-playback>` : F}
@@ -14936,11 +14971,14 @@ var Ll = [
         <div class="switch" role="radiogroup" aria-label="Režim">
           <button class="live" role="radio" aria-checked=${!t} @click=${() => this.setMode("live")}>● ŽIVĚ</button>
           <button class="rec" role="radio" aria-checked=${t} @click=${() => this.setMode("record")}>▶ ZÁZNAM</button>
+          <button class="ctl" aria-pressed=${this.ptzOpen && !t ? "true" : "false"} ?disabled=${t || !n?.ptz}
+            title=${n?.ptz ? "Otáčení kamery" : "Vybraná kamera neumí otáčení"}
+            @click=${() => {
+			this.ptzOpen = !this.ptzOpen;
+		}}>✥ OVLÁDÁNÍ</button>
         </div>
-        ${!t && n?.ptz ? this.renderPtz(n) : F}
-        ${this.renderTimeline(t, n)}
-        ${this.renderHours(t)}
-        ${this.renderDays(t)}
+        ${!t && n?.ptz && this.ptzOpen ? this.renderPtz(n) : F}
+        ${t ? P`${this.renderTimeline(t, n)}${this.renderHours(t)}${this.renderDays(t)}` : F}
       </div>
       ${this.exportOpen ? this.renderExport(n) : F}
       ${this.configOpen ? this.renderConfig() : F}
@@ -14996,7 +15034,7 @@ var Ll = [
         <button ?disabled=${!e} aria-label="Další úsek" @click=${() => this.nextRange()}>▶|</button>
       </div>
       <div class="rates" role="radiogroup" aria-label="Rychlost přehrávání">
-        ${Ll.map((t) => P`<button role="radio" ?disabled=${!e} aria-checked=${this.rate === t ? "true" : "false"} @click=${() => this.rate = t}>${String(t).replace(".", ",")}×</button>`)}
+        ${Rl.map((t) => P`<button role="radio" ?disabled=${!e} aria-checked=${this.rate === t ? "true" : "false"} @click=${() => this.rate = t}>${String(t).replace(".", ",")}×</button>`)}
       </div>
     </div>`;
 	}
@@ -15050,9 +15088,10 @@ var Ll = [
       ${t.phase === "checking" ? P`<p role="status">Ověřuji dostupnost záznamu…</p>` : F}
       ${t.phase === "done" ? P`<p role="status">✓ Hotovo, ${i(t.got)}: <span translate="no">${t.file}</span></p>` : F}
       ${t.phase === "error" ? P`<p class="err" role="alert">⚠ ${t.error}</p>` : F}
+      ${t.phase === "handed" ? P`<p role="status">⇩ Záznam ověřen a stahování předáno telefonu. Průběh a dokončení ukazuje Android v oznámeních, soubor bude ve Stažených souborech (název určí telefon). Odkaz platí 5 minut.</p>` : F}
       <div class="actions">
         <button @click=${this.closeExport}>${a ? "Zrušit" : "Zavřít"}</button>
-        ${t.phase === "done" ? P`<button class="primary" @click=${this.download}>⇩ Stáhnout znovu</button>` : t.phase === "error" ? P`<button class="primary" @click=${this.planExport}>Zkusit znovu</button>` : P`<button class="primary" ?disabled=${!n?.ok || t.phase !== "edit"} @click=${this.runExport}>Exportovat MP4</button>`}
+        ${t.phase === "done" ? P`<button class="primary" @click=${this.download}>⇩ Stáhnout znovu</button>` : t.phase === "handed" ? P`<button class="primary" @click=${this.runExport}>⇩ Stáhnout znovu</button>` : t.phase === "error" ? P`<button class="primary" @click=${this.planExport}>Zkusit znovu</button>` : P`<button class="primary" ?disabled=${!n?.ok || t.phase !== "edit"} @click=${this.runExport}>Exportovat MP4</button>`}
       </div>
     </dialog>`;
 	}
@@ -15100,4 +15139,4 @@ var Ll = [
     </dialog>`;
 	}
 };
-R([I({ attribute: !1 })], $.prototype, "hass", void 0), R([I({ type: Boolean })], $.prototype, "narrow", void 0), R([I({ attribute: !1 })], $.prototype, "panel", void 0), R([L()], $.prototype, "source", void 0), R([L()], $.prototype, "cams", void 0), R([L()], $.prototype, "cfg", void 0), R([L()], $.prototype, "selected", void 0), R([L()], $.prototype, "maximized", void 0), R([L()], $.prototype, "mode", void 0), R([L()], $.prototype, "days", void 0), R([L()], $.prototype, "dayIdx", void 0), R([L()], $.prototype, "hourIdx", void 0), R([L()], $.prototype, "cursor", void 0), R([L()], $.prototype, "scrubTs", void 0), R([L()], $.prototype, "hourSet", void 0), R([L()], $.prototype, "segments", void 0), R([L()], $.prototype, "ranges", void 0), R([L()], $.prototype, "reviews", void 0), R([L()], $.prototype, "playing", void 0), R([L()], $.prototype, "rate", void 0), R([L()], $.prototype, "seekTo", void 0), R([L()], $.prototype, "seekSeq", void 0), R([L()], $.prototype, "notice", void 0), R([L()], $.prototype, "playState", void 0), R([L()], $.prototype, "visible", void 0), R([L()], $.prototype, "loadError", void 0), R([L()], $.prototype, "timeInput", void 0), R([L()], $.prototype, "timeError", void 0), R([L()], $.prototype, "ptzError", void 0), R([L()], $.prototype, "ptzActive", void 0), R([L()], $.prototype, "configOpen", void 0), R([L()], $.prototype, "draft", void 0), R([L()], $.prototype, "exportOpen", void 0), R([L()], $.prototype, "exp", void 0), $ = R([Oe("frigate-cctv-panel")], $);
+R([I({ attribute: !1 })], $.prototype, "hass", void 0), R([I({ type: Boolean })], $.prototype, "narrow", void 0), R([I({ attribute: !1 })], $.prototype, "panel", void 0), R([L()], $.prototype, "source", void 0), R([L()], $.prototype, "cams", void 0), R([L()], $.prototype, "cfg", void 0), R([L()], $.prototype, "selected", void 0), R([L()], $.prototype, "maximized", void 0), R([L()], $.prototype, "mode", void 0), R([L()], $.prototype, "days", void 0), R([L()], $.prototype, "dayIdx", void 0), R([L()], $.prototype, "hourIdx", void 0), R([L()], $.prototype, "cursor", void 0), R([L()], $.prototype, "scrubTs", void 0), R([L()], $.prototype, "hourSet", void 0), R([L()], $.prototype, "segments", void 0), R([L()], $.prototype, "ranges", void 0), R([L()], $.prototype, "reviews", void 0), R([L()], $.prototype, "playing", void 0), R([L()], $.prototype, "rate", void 0), R([L()], $.prototype, "seekTo", void 0), R([L()], $.prototype, "seekSeq", void 0), R([L()], $.prototype, "notice", void 0), R([L()], $.prototype, "playState", void 0), R([L()], $.prototype, "sound", void 0), R([L()], $.prototype, "ptzOpen", void 0), R([L()], $.prototype, "visible", void 0), R([L()], $.prototype, "loadError", void 0), R([L()], $.prototype, "timeInput", void 0), R([L()], $.prototype, "timeError", void 0), R([L()], $.prototype, "ptzError", void 0), R([L()], $.prototype, "ptzActive", void 0), R([L()], $.prototype, "configOpen", void 0), R([L()], $.prototype, "draft", void 0), R([L()], $.prototype, "exportOpen", void 0), R([L()], $.prototype, "exp", void 0), $ = R([Oe("frigate-cctv-panel")], $);

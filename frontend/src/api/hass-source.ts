@@ -93,6 +93,12 @@ export class HassSource implements DataSource {
     return { Authorization: `Bearer ${this.hass.auth.data.access_token}` };
   }
 
+  async exportUrl(cam: string, start: number, end: number): Promise<string | null> {
+    const path = `/api/frigate/${this.instance}/recording/${encodeURIComponent(cam)}/start/${Math.floor(start)}/end/${Math.ceil(end)}`;
+    const r = await this.hass.callWS<{ path: string }>({ type: "auth/sign_path", path, expires: 300 });
+    return this.base() + r.path;
+  }
+
   async exportClip(cam: string, start: number, end: number, onProgress: (b: number, t: number | null) => void, signal: AbortSignal): Promise<Blob> {
     const res = await this.hass.fetchWithAuth(`/api/frigate/${this.instance}/recording/${encodeURIComponent(cam)}/start/${Math.floor(start)}/end/${Math.ceil(end)}`, { signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);

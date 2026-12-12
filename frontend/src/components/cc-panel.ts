@@ -19,10 +19,15 @@ import "./cc-playback";
 
 type Mode = "live" | "record";
 interface Notice { text: string; target?: number }
-type ExportPhase = "edit" | "checking" | "running" | "done" | "error";
+type ExportPhase = "edit" | "checking" | "running" | "done" | "handed" | "error";
 interface ExportState {
   phase: ExportPhase; pre: number; post: number; marked: number; plan?: ExportPlan;
   got: number; total: number | null; error?: string; file?: string; url?: string;
+}
+
+function isCompanionApp(): boolean {
+  const w = window as any;
+  return !!(w.externalApp || w.webkit?.messageHandlers?.getExternalAuth);
 }
 
 const RATES = [0.5, 1, 2, 4];
@@ -54,6 +59,8 @@ export class FrigateCctvPanel extends LitElement {
   @state() private seekSeq = 0;
   @state() private notice?: Notice;
   @state() private playState = "";
+  @state() private sound = false;
+  @state() private ptzOpen = false;
   @state() private visible = true;
   @state() private loadError = "";
   @state() private timeInput = false;
@@ -83,7 +90,8 @@ export class FrigateCctvPanel extends LitElement {
     .grid.max cc-tile:not([maximized]) { display: none; }
     .grid.max cc-tile[maximized] { aspect-ratio: 16 / 9; height: auto; max-height: 75vh; }
     .controls { display: grid; gap: 8px; min-width: 0; align-content: start; }
-    .switch { display: grid; grid-template-columns: 1fr 1fr; max-width: 420px; width: 100%; }
+    .switch { display: grid; grid-template-columns: 1fr 1fr 1fr; max-width: 560px; width: 100%; }
+    .switch button[aria-pressed="true"].ctl { background: var(--cc-select); color: var(--cc-on-select); border-color: var(--cc-select); }
     .switch button { min-height: 48px; font-size: var(--cc-fs-m); font-weight: 600; background: var(--cc-surface); border-radius: 0; }
     .switch button:first-child { border-radius: var(--cc-radius-2) 0 0 var(--cc-radius-2); }
     .switch button:last-child { border-radius: 0 var(--cc-radius-2) var(--cc-radius-2) 0; }
@@ -273,6 +281,7 @@ export class FrigateCctvPanel extends LitElement {
   private setMode(m: Mode) {
     if (m === this.mode || !this.source) return;
     if (m === "record") {
+      this.ptzOpen = false;
       this.days = last7Days(this.source.now(), this.tz);
       this.seek(this.cursor || this.source.now() - 60, true);
     } else {
@@ -415,6 +424,18 @@ export class FrigateCctvPanel extends LitElement {
     const name = this.fileName(c, p.start);
     this.exp = { ...this.exp, phase: "running", got: 0, total: null };
     try {
+      // Inside the Home Assistant app a large Blob crashes the WebView bridge:
+      // hand a short-lived signed URL to the phone's download manager instead.
+      if (isCompanionApp()) {
+        const url = await this.source.exportUrl(c.name, p.start, p.end);
+        if (url) {
+          const a = document.createElement("a");
+          a.href = url; a.download = name; a.rel = "noopener";
+          document.body.appendChild(a); a.click(); a.remove();
+          this.exp = { ...this.exp, phase: "handed", file: name };
+          return;
+        }
+      }
       const blob = await this.source.exportClip(c.name, p.start, p.end, (got, total) => { this.exp = { ...this.exp, got, total }; }, this.exportAbort.signal);
       if (this.exp.url) URL.revokeObjectURL(this.exp.url);
       const url = URL.createObjectURL(blob);
@@ -482,14 +503,15 @@ export class FrigateCctvPanel extends LitElement {
           const sel = cam.name === this.selected;
           const pb = rec && sel;
           return html`<cc-tile .cam=${cam} .source=${this.source} .label=${this.camTitle(cam)}
-            ?selected=${sel} ?maximized=${sel && this.maximized} ?playback=${pb} ?active=${this.visible}
+            ?selected=${sel} ?maximized=${sel && this.maximized} ?playback=${pb} ?active=${this.visible} ?sound=${sel && this.sound && !pb}
+            @tile-sound=${() => { this.sound = !this.sound; }}
             .playbackLabel=${formatHMS(this.scrubTs ?? this.cursor, this.tz)} ?noRecording=${pb && !!this.notice}
             @tile-select=${() => this.selectCam(cam.name)}
             @tile-maximize=${() => { this.selectCam(cam.name); this.maximized = !this.maximized; }}>
             ${pb && !this.source!.demo ? html`<cc-playback .source=${this.source} .cam=${cam.name}
                 .windowStart=${this.hour()?.start ?? 0} .windowEnd=${this.hour()?.end ?? 0}
                 .segments=${this.segments} .seekTo=${this.seekTo} .seekSeq=${this.seekSeq}
-                ?playing=${this.playing && !this.notice && this.visible} .rate=${this.rate}
+                ?playing=${this.playing && !this.notice && this.visible} .rate=${this.rate} .muted=${!this.sound}
                 @time=${this.onTime} @ended=${this.onEnded} @nodata=${this.onNoData} @state=${(e: CustomEvent<string>) => { this.playState = e.detail; }}></cc-playback>` : nothing}
           </cc-tile>`;
         })}
@@ -498,11 +520,12 @@ export class FrigateCctvPanel extends LitElement {
         <div class="switch" role="radiogroup" aria-label="Režim">
           <button class="live" role="radio" aria-checked=${!rec} @click=${() => this.setMode("live")}>● ŽIVĚ</button>
           <button class="rec" role="radio" aria-checked=${rec} @click=${() => this.setMode("record")}>▶ ZÁZNAM</button>
+          <button class="ctl" aria-pressed=${this.ptzOpen && !rec ? "true" : "false"} ?disabled=${rec || !c?.ptz}
+            title=${c?.ptz ? "Otáčení kamery" : "Vybraná kamera neumí otáčení"}
+            @click=${() => { this.ptzOpen = !this.ptzOpen; }}>✥ OVLÁDÁNÍ</button>
         </div>
-        ${!rec && c?.ptz ? this.renderPtz(c) : nothing}
-        ${this.renderTimeline(rec, c)}
-        ${this.renderHours(rec)}
-        ${this.renderDays(rec)}
+        ${!rec && c?.ptz && this.ptzOpen ? this.renderPtz(c) : nothing}
+        ${rec ? html`${this.renderTimeline(rec, c)}${this.renderHours(rec)}${this.renderDays(rec)}` : nothing}
       </div>
       ${this.exportOpen ? this.renderExport(c) : nothing}
       ${this.configOpen ? this.renderConfig() : nothing}
@@ -629,9 +652,11 @@ export class FrigateCctvPanel extends LitElement {
       ${e.phase === "checking" ? html`<p role="status">Ověřuji dostupnost záznamu…</p>` : nothing}
       ${e.phase === "done" ? html`<p role="status">✓ Hotovo, ${mb(e.got)}: <span translate="no">${e.file}</span></p>` : nothing}
       ${e.phase === "error" ? html`<p class="err" role="alert">⚠ ${e.error}</p>` : nothing}
+      ${e.phase === "handed" ? html`<p role="status">⇩ Záznam ověřen a stahování předáno telefonu. Průběh a dokončení ukazuje Android v oznámeních, soubor bude ve Stažených souborech (název určí telefon). Odkaz platí 5 minut.</p>` : nothing}
       <div class="actions">
         <button @click=${this.closeExport}>${busy ? "Zrušit" : "Zavřít"}</button>
         ${e.phase === "done" ? html`<button class="primary" @click=${this.download}>⇩ Stáhnout znovu</button>`
+          : e.phase === "handed" ? html`<button class="primary" @click=${this.runExport}>⇩ Stáhnout znovu</button>`
           : e.phase === "error" ? html`<button class="primary" @click=${this.planExport}>Zkusit znovu</button>`
           : html`<button class="primary" ?disabled=${!p?.ok || e.phase !== "edit"} @click=${this.runExport}>Exportovat MP4</button>`}
       </div>

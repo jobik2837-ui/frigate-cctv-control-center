@@ -45,6 +45,8 @@ export class CcPlayback extends LitElement {
     this.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, composed: true }));
   }
 
+  @property({ type: Boolean }) muted = true;
+
   updated() {
     if (!this.cam || !this.windowEnd) return;
     const key = `${this.cam}|${this.windowStart}|${this.windowEnd}|${this.segments.length}`;
@@ -52,6 +54,7 @@ export class CcPlayback extends LitElement {
     else if (this.seekSeq !== this.appliedSeq) this.applySeek();
     if (this.video) {
       if (this.video.playbackRate !== this.rate) this.video.playbackRate = this.rate;
+      if (this.video.muted !== this.muted) this.video.muted = this.muted;
       if (this.ready) {
         if (this.playing && this.video.paused) this.video.play().catch(() => this.fire("state", "paused"));
         if (!this.playing && !this.video.paused) this.video.pause();

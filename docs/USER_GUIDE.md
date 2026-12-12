@@ -10,7 +10,9 @@ Shora: mřížka kamer → přepínač **ŽIVĚ / ZÁZNAM** → časová osa →
 
 ## Režim ŽIVĚ
 
-Všechny kamery ukazují živý obraz. Časová navigace je šedá. U kamer s otáčením je pod přepínačem ovladač **▲ ◀ ▶ ▼**: podržte = kamera se otáčí, pusťte = zastaví se.
+Všechny kamery ukazují živý obraz, panel přehrávání je skrytý. Tlačítko **✥ OVLÁDÁNÍ** (aktivní u kamer s otáčením) otevře ovladač **▲ ◀ ▶ ▼**: podržte = kamera se otáčí, pusťte = zastaví se.
+
+**Zvuk**: na vybrané kameře vlevo dole 🔇 / 🔊. Platí i pro přehrávání záznamu.
 
 ## Režim ZÁZNAM
 
@@ -28,7 +30,7 @@ Při přepnutí na jinou kameru zůstává stejný čas. Když tam záznam není
 
 ## Export
 
-V režimu ZÁZNAM nastavte čas a klepněte **⇩ Export**. Výchozí úsek je 2 minuty před a 5 minut po označeném čase, tlačítky ho změníte (max. 60 min). Panel nejdřív ověří, že v úseku je záznam, pak soubor stáhne (MP4 bez překódování, název `Kamera_RRRR-MM-DD_HH-MM-SS.mp4`). „Hotovo“ se ukáže až po stažení celého souboru. Na Androidu se soubor uloží do Stažených souborů.
+V režimu ZÁZNAM nastavte čas a klepněte **⇩ Export**. Výchozí úsek je 2 minuty před a 5 minut po označeném čase, tlačítky ho změníte (max. 60 min). Panel nejdřív ověří, že v úseku je záznam, pak soubor stáhne (MP4 bez překódování, název `Kamera_RRRR-MM-DD_HH-MM-SS.mp4`). „Hotovo“ se ukáže až po stažení celého souboru. V aplikaci Home Assistant se stahování předá telefonu (oznámení Androidu, složka Stažené soubory); název souboru určí telefon a odkaz platí 5 minut. Hlášku „Hotovo“ ukazuje jen prohlížeč, který soubor stáhl sám.
 
 ## Klávesy (PC)
 

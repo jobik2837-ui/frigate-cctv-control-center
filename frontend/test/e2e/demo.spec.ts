@@ -14,10 +14,21 @@ test("six tiles, demo clearly marked, no horizontal page scroll", async ({ page 
   await expect(panel(page).locator("cc-tile").filter({ hasText: "Offline" })).toHaveCount(1);
 });
 
-test("live mode disables time navigation; record mode enables it", async ({ page }) => {
+test("live mode hides the playback panel; OVLÁDÁNÍ toggles PTZ only in live", async ({ page }) => {
   const p = panel(page);
-  await expect(p.getByRole("button", { name: "Zpět o 10 sekund" })).toBeDisabled();
-  await expect(p.getByRole("button", { name: "⇩ Export" })).toBeDisabled();
+  await expect(p.getByRole("button", { name: "Zpět o 10 sekund" })).toHaveCount(0);
+  await expect(p.getByRole("button", { name: "⇩ Export" })).toHaveCount(0);
+  const ctl = p.getByRole("button", { name: "✥ OVLÁDÁNÍ" });
+  await expect(p.getByRole("button", { name: "Otočit vlevo, podržte" })).toHaveCount(0);
+  await ctl.click();
+  await expect(p.getByRole("button", { name: "Otočit vlevo, podržte" })).toBeVisible();
+  await p.getByRole("radio", { name: "▶ ZÁZNAM" }).click();
+  await expect(ctl).toBeDisabled();
+  await expect(p.getByRole("button", { name: "Otočit vlevo, podržte" })).toHaveCount(0);
+});
+
+test("record mode shows time navigation", async ({ page }) => {
+  const p = panel(page);
   await p.getByRole("radio", { name: "▶ ZÁZNAM" }).click();
   await expect(p.getByRole("button", { name: "Zpět o 10 sekund" })).toBeEnabled();
   await expect(p.getByRole("radiogroup", { name: "Den" }).getByRole("radio")).toHaveCount(7);

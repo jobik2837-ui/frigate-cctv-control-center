@@ -1,4 +1,4 @@
-# Testovací zpráva – 0.1.1
+# Testovací zpráva – 0.1.2
 
 Stavy: **A** = automaticky otestováno · **R** = ručně otestováno · **N** = neověřeno (důvod).
 
@@ -18,6 +18,9 @@ Stavy: **A** = automaticky otestováno · **R** = ručně otestováno · **N** =
 | Panel ve skutečném HA – Chrome (Windows), 1440×900 a 412×915 | panel se načte, 6× živý obraz MSE (HEVC), ZÁZNAM přehrává (2560 px), hodiny a dny podle skutečných záznamů, přepnutí kamery drží čas, export 3 min MP4 (2,8 MB za 1,7 s, platný MP4), žádné chyby v konzoli | A | Playwright skript proti skutečnému HA (mimo repozitář, používá token) |
 | Panel ve skutečném HA – Edge (Windows) bez rozšíření HEVC | živě se ukazují obnovované snímky, export funguje, přehrávání ukáže hlášku o H.265 | A | |
 | PTZ z panelu | kamery se pohnuly | R | ověřil uživatel |
+| Zvuk (0.1.2) | po 🔊 se dekóduje audio v živém obrazu i záznamu | A | Chrome proti skutečnému HA |
+| Export v aplikaci HA (0.1.2) | podepsaný odkaz, stáhne platné MP4 | A | simulace aplikace v Chrome; ve skutečné aplikaci zatím N |
+| Export 7 min v aplikaci HA (0.1.1) | aplikace spadla | R | uživatel; důvod: celé video v paměti, opraveno v 0.1.2 |
 | Android – aplikace HA | | N | vyžaduje telefon |
 | Android – Chrome, tablet | | N | vyžaduje zařízení |
 | Firefox | | N | HEVC podpora závisí na zařízení |

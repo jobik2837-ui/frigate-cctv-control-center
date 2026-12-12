@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.2 – 2026-12-12
+
+Úpravy podle prvního použití na telefonu.
+
+- Zvuk: tlačítko 🔇/🔊 na vybrané kameře, platí pro živý obraz i záznam.
+- Panel přehrávání (osa, hodiny, dny) se zobrazuje jen v režimu ZÁZNAM.
+- Nové tlačítko ✥ OVLÁDÁNÍ vedle ŽIVĚ / ZÁZNAM otevírá otáčení kamery; aktivní jen v režimu ŽIVĚ a u kamer s PTZ.
+- Export v aplikaci Home Assistant: místo načtení celého videa do paměti (dlouhé exporty shazovaly aplikaci) se stahování předá správci stahování v telefonu přes krátkodobě podepsaný odkaz (5 min).
+
 ## 0.1.1 – 2026-12-12
 
 Opravy z testu se skutečnými kamerami.

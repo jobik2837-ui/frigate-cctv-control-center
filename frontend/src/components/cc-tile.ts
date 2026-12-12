@@ -19,6 +19,7 @@ export class CcTile extends LitElement {
   @property({ type: Boolean }) active = true; // page visible
   @property() playbackLabel = "";
   @property({ type: Boolean }) noRecording = false;
+  @property({ type: Boolean }) sound = false;
   @state() private live: LiveState = "stopped";
   @state() private detail = "";
   @state() private snap = "";
@@ -42,6 +43,7 @@ export class CcTile extends LitElement {
     .st-pending { color: var(--cc-pending); } .st-off { color: var(--cc-offline); } .st-none { color: var(--cc-text-2); }
     .demo { position: absolute; left: 4px; bottom: 4px; background: var(--cc-demo); color: #000; font-size: var(--cc-fs-xs); font-weight: 600; padding: 0 6px; line-height: 18px; border-radius: var(--cc-radius-1); z-index: 2; }
     .msg { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 8px; font-size: var(--cc-fs-xs); color: var(--cc-text-2); z-index: 1; pointer-events: none; }
+    .snd { position: absolute; left: 2px; bottom: 2px; z-index: 4; background: rgba(0,0,0,.6); border: 0; }
     .max { position: absolute; right: 2px; bottom: 2px; z-index: 4; background: rgba(0,0,0,.6); border: 0; }
     .hatch { background: repeating-linear-gradient(45deg, var(--cc-gap) 0 2px, transparent 2px 6px); }
   `];
@@ -52,6 +54,7 @@ export class CcTile extends LitElement {
   }
 
   updated(ch: Map<string, unknown>) {
+    const v = this.renderRoot.querySelector("video"); if (v && v.muted === this.sound) v.muted = !this.sound;
     const want = !this.playback && this.active && this.cam?.online !== false;
     if (this.source?.demo) { this.syncDemo(want || this.playback); return; }
     const stream = this.desiredStream();
@@ -125,6 +128,7 @@ export class CcTile extends LitElement {
       <button class="hit" aria-label=${`${this.label}${this.selected ? ", vybraná" : ""}`} aria-pressed=${this.selected ? "true" : "false"}
         @click=${() => this.fire("tile-select")} @dblclick=${() => this.fire("tile-maximize")}></button>
       <div class="ring"></div>
+      ${this.selected && !demo ? html`<button class="snd" aria-label=${this.sound ? "Vypnout zvuk" : "Zapnout zvuk"} aria-pressed=${this.sound ? "true" : "false"} @click=${() => this.fire("tile-sound")}>${this.sound ? "🔊" : "🔇"}</button>` : nothing}
       ${this.selected ? html`<button class="max" aria-label=${this.maximized ? "Zpět do mřížky" : "Maximalizovat"} @click=${() => this.fire("tile-maximize")}>${this.maximized ? "⤡" : "⤢"}</button>` : nothing}
     `;
   }

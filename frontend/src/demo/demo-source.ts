@@ -70,6 +70,8 @@ export class DemoSource implements DataSource {
   snapshotUrl() { return ""; }
   vodUrl() { return ""; }
   async authHeader() { return {}; }
+  async exportUrl(): Promise<string | null> { return null; }
+
   async exportClip(_cam: string, start: number, end: number, onProgress: (b: number, t: number | null) => void, signal: AbortSignal): Promise<Blob> {
     const total = Math.round((end - start) * 2000);
     for (let got = 0; got < total; got += total / 20) {
