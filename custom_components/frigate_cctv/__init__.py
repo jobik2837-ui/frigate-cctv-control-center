@@ -19,7 +19,8 @@ from .const import (
     STATIC_URL,
     WEBCOMPONENT,
 )
-from .export_view import ExportView
+from .export_view import ExportFileView
+from .exports import ExportManager
 from .store import PanelStore
 
 FRONTEND_DIR = Path(__file__).parent / "frontend"
@@ -36,6 +37,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await store.async_load()
     domain_data = hass.data.setdefault(DOMAIN, {})
     domain_data["store"] = store
+    exports = ExportManager(hass)
+    await exports.async_start()
+    domain_data["exports"] = exports
 
     version = await hass.async_add_executor_job(_version)
     if not domain_data.get("static_registered"):
@@ -46,7 +50,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not domain_data.get("ws_registered"):
         websocket.async_register(hass)
         domain_data["ws_registered"] = True
-        hass.http.register_view(ExportView(hass))
+        hass.http.register_view(ExportFileView(hass))
 
     await panel_custom.async_register_panel(
         hass,
@@ -66,4 +70,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Remove the panel."""
     frontend.async_remove_panel(hass, PANEL_URL_PATH)
+    exports = hass.data.get(DOMAIN, {}).pop("exports", None)
+    if exports:
+        await exports.async_stop()
     return True

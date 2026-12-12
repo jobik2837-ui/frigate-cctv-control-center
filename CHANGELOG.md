@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 – 2026-12-12
+
+- Exporty běží na serveru ve frontě a ukládají se do složky `cctv_exporty` v médiích HA (Média → Místní média). Nic se nemaže automaticky, smazat může jen správce.
+- Nové tlačítko **⇩ Exporty** v hlavičce: seznam exportů se stavem, velikostí, stažením a smazáním.
+- Stažení: v aplikaci HA se soubor otevře v prohlížeči telefonu (stahování uvnitř aplikace ji shazovalo), v prohlížeči na PC se stáhne přímo. Odkaz je podepsaný a platí 5 minut.
+- Export přežije zavření panelu; export přerušený restartem HA je označen jako chybný.
+
 ## 0.1.3 – 2026-12-12
 
 - Export v aplikaci HA: nová adresa integrace `/api/frigate_cctv/export/…` (podepsaná, 5 min) streamuje MP4 s názvem souboru (Content-Disposition), bez načítání do paměti telefonu. Záložní tlačítko „Otevřít v prohlížeči“.

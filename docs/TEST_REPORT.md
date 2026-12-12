@@ -1,4 +1,4 @@
-# Testovací zpráva – 0.1.2
+# Testovací zpráva – 0.2.0
 
 Stavy: **A** = automaticky otestováno · **R** = ručně otestováno · **N** = neověřeno (důvod).
 
@@ -20,7 +20,8 @@ Stavy: **A** = automaticky otestováno · **R** = ručně otestováno · **N** =
 | PTZ z panelu | kamery se pohnuly | R | ověřil uživatel |
 | Zvuk (0.1.2) | po 🔊 se dekóduje audio v živém obrazu i záznamu | A | Chrome proti skutečnému HA |
 | Export v aplikaci HA (0.1.2) | podepsaný odkaz, stáhne platné MP4 | A | simulace aplikace v Chrome; ve skutečné aplikaci zatím N |
-| Export 7 min v aplikaci HA (0.1.1) | aplikace spadla | R | uživatel; důvod: celé video v paměti, opraveno v 0.1.2 |
+| Exportní fronta na serveru (0.2.0) | zařazení, průběh, uložení, stažení, seznam | A (demo) | na skutečném HA ověřím po instalaci |
+| Export 7 min v aplikaci HA (0.1.1–0.1.3) | aplikace spadla | R | uživatel; důvod: celé video v paměti, opraveno v 0.1.2 |
 | Android – aplikace HA | | N | vyžaduje telefon |
 | Android – Chrome, tablet | | N | vyžaduje zařízení |
 | Firefox | | N | HEVC podpora závisí na zařízení |

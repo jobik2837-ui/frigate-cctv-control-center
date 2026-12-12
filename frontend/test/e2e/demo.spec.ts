@@ -72,11 +72,15 @@ test("export defaults to −2/+5 min and never claims success falsely", async ({
   const dlg = p.locator("dialog#export");
   await expect(dlg).toContainText("−2 min 0 s");
   await expect(dlg).toContainText("+5 min 0 s");
-  await expect(dlg.getByText("Hotovo")).toHaveCount(0);
+  await expect(dlg.getByText("Uloženo")).toHaveCount(0);
+  await dlg.getByRole("button", { name: "Exportovat do složky" }).click();
+  await expect(dlg.getByRole("status").filter({ hasText: /Ve frontě|Exportuji/ })).toBeVisible();
+  await expect(dlg).toContainText("Uloženo do složky exportů", { timeout: 10000 });
   const download = page.waitForEvent("download");
-  await dlg.getByRole("button", { name: "Exportovat MP4" }).click();
+  await dlg.getByRole("button", { name: "⇩ Stáhnout" }).click();
   expect((await download).suggestedFilename()).toMatch(/_DEMO\.txt$/);
-  await expect(dlg).toContainText("Hotovo");
+  await dlg.getByRole("button", { name: "Seznam exportů" }).click();
+  await expect(p.locator("dialog#exports li")).toHaveCount(1);
 });
 
 test("time input validates", async ({ page }) => {

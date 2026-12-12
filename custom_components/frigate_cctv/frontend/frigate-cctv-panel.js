@@ -692,27 +692,30 @@ var Fe = {
 	async authHeader() {
 		return this.hass.auth.expired && await this.hass.auth.refreshAccessToken(), { Authorization: `Bearer ${this.hass.auth.data.access_token}` };
 	}
-	async exportUrl(e, t, n, r) {
-		let i = `/api/frigate_cctv/export/${encodeURIComponent(this.instance)}/${encodeURIComponent(e)}/${Math.floor(t)}/${Math.ceil(n)}?name=${encodeURIComponent(r)}`, a = await this.hass.callWS({
+	async exportStart(e) {
+		return this.hass.callWS({
+			type: "frigate_cctv/export/start",
+			...e,
+			start: Math.floor(e.start),
+			end: Math.ceil(e.end)
+		});
+	}
+	async exportList() {
+		return this.hass.callWS({ type: "frigate_cctv/export/list" });
+	}
+	async exportDelete(e) {
+		await this.hass.callWS({
+			type: "frigate_cctv/export/delete",
+			export_id: e
+		});
+	}
+	async exportFileUrl(e) {
+		let t = await this.hass.callWS({
 			type: "auth/sign_path",
-			path: i,
+			path: `/api/frigate_cctv/file/${encodeURIComponent(e)}`,
 			expires: 300
 		});
-		return this.base() + a.path;
-	}
-	async exportClip(e, t, n, r, i) {
-		let a = await this.hass.fetchWithAuth(`/api/frigate/${this.instance}/recording/${encodeURIComponent(e)}/start/${Math.floor(t)}/end/${Math.ceil(n)}`, { signal: i });
-		if (!a.ok) throw Error(`HTTP ${a.status}`);
-		let o = a.headers.get("Content-Type") || "";
-		if (!o.includes("video")) throw Error(`Neočekávaná odpověď serveru (${o || "bez typu"})`);
-		let s = Number(a.headers.get("Content-Length")) || null, c = a.body.getReader(), l = [], u = 0;
-		for (;;) {
-			let { done: e, value: t } = await c.read();
-			if (e) break;
-			l.push(t), u += t.length, r(u, s);
-		}
-		if (u < 1024) throw Error("Server vrátil prázdný soubor");
-		return new Blob(l, { type: "video/mp4" });
+		return this.base() + t.path;
 	}
 	async ptzMove(e, t) {
 		await this.hass.callService("frigate", "ptz", {
@@ -811,7 +814,7 @@ var He = class {
 		this.demo = !0, this.cfg = {
 			...Fe,
 			is_admin: !0
-		}, this.tz = e;
+		}, this.jobs = [], this.tz = e;
 	}
 	now() {
 		return Date.now() / 1e3;
@@ -878,16 +881,35 @@ var He = class {
 	async authHeader() {
 		return {};
 	}
-	async exportUrl() {
-		return null;
+	async exportStart(e) {
+		let t = {
+			id: `demo${this.jobs.length + 1}`,
+			...e,
+			file: e.file.replace(/\.mp4$/, "_DEMO.txt"),
+			status: "queued",
+			bytes: 0,
+			error: "",
+			created: Date.now() / 1e3,
+			finished: 0
+		};
+		this.jobs.unshift(t);
+		let n = Math.round((e.end - e.start) * 2e3);
+		setTimeout(() => {
+			t.status = "running";
+		}, 300);
+		let r = setInterval(() => {
+			t.bytes += n / 8, t.bytes >= n && (t.bytes = n, t.status = "done", t.finished = Date.now() / 1e3, clearInterval(r));
+		}, 250);
+		return { ...t };
 	}
-	async exportClip(e, t, n, r, i) {
-		let a = Math.round((n - t) * 2e3);
-		for (let e = 0; e < a; e += a / 20) {
-			if (i.aborted) throw new DOMException("aborted", "AbortError");
-			await new Promise((e) => setTimeout(e, 60)), r(Math.round(e), a);
-		}
-		return r(a, a), new Blob([`DEMO EXPORT – nejde o skutečný záznam.\n${t}–${n}\n`], { type: "text/plain" });
+	async exportList() {
+		return this.jobs.map((e) => ({ ...e }));
+	}
+	async exportDelete(e) {
+		this.jobs = this.jobs.filter((t) => t.id !== e);
+	}
+	async exportFileUrl(e) {
+		return URL.createObjectURL(new Blob([`DEMO EXPORT – nejde o skutečný záznam.\n${e}\n`], { type: "text/plain" }));
 	}
 	async ptzMove() {
 		await new Promise((e) => setTimeout(e, 50));
@@ -14588,7 +14610,7 @@ var Jl = [
 			marked: 0,
 			got: 0,
 			total: null
-		}, this.summaryCache = /* @__PURE__ */ new Map(), this.loadSeq = 0, this.onVis = () => {
+		}, this.jobs = [], this.exportsOpen = !1, this.summaryCache = /* @__PURE__ */ new Map(), this.loadSeq = 0, this.onVis = () => {
 			this.visible = document.visibilityState === "visible", this.visible && this.source && (this.days = $e(this.source.now(), this.tz));
 		}, this.onTime = (e) => {
 			this.scrubTs === null && (this.cursor = e.detail);
@@ -14649,60 +14671,41 @@ var Jl = [
 		}, this.runExport = async () => {
 			let e = this.cam(), t = this.exp.plan;
 			if (!e || !t?.ok || !this.source) return;
-			this.exportAbort = new AbortController();
 			let n = this.fileName(e, t.start);
-			this.exp = {
-				...this.exp,
-				phase: "running",
-				got: 0,
-				total: null
-			};
 			try {
-				if (ql()) {
-					let r = await this.source.exportUrl(e.name, t.start, t.end, n);
-					if (r) {
-						let e = document.createElement("a");
-						e.href = r, e.download = n, e.rel = "noopener", document.body.appendChild(e), e.click(), e.remove(), this.exp = {
-							...this.exp,
-							phase: "handed",
-							file: n,
-							url: r
-						};
-						return;
-					}
-				}
-				let r = await this.source.exportClip(e.name, t.start, t.end, (e, t) => {
-					this.exp = {
-						...this.exp,
-						got: e,
-						total: t
-					};
-				}, this.exportAbort.signal);
-				this.exp.url?.startsWith("blob:") && URL.revokeObjectURL(this.exp.url);
-				let i = URL.createObjectURL(r);
+				let r = await this.source.exportStart({
+					camera: e.name,
+					title: this.camTitle(e),
+					start: t.start,
+					end: t.end,
+					file: n
+				});
 				this.exp = {
 					...this.exp,
-					phase: "done",
-					got: r.size,
-					file: n,
-					url: i
-				}, this.download();
+					phase: "queued",
+					jobId: r.id,
+					file: r.file
+				}, this.jobs = [r, ...this.jobs.filter((e) => e.id !== r.id)], this.pollJobs();
 			} catch (e) {
-				let t = e?.name === "AbortError";
 				this.exp = {
 					...this.exp,
 					phase: "error",
-					error: t ? "Export zrušen." : `Export selhal (${e instanceof Error ? e.message : e}). Zkuste to znovu.`
+					error: `Export se nepodařilo zařadit (${e instanceof Error ? e.message : e}).`
 				};
 			}
-		}, this.download = () => {
-			if (!this.exp.url || !this.exp.file) return;
-			let e = document.createElement("a");
-			e.href = this.exp.url, e.download = this.exp.file, e.rel = "noopener", document.body.appendChild(e), e.click(), e.remove();
+		}, this.pollJobs = async () => {
+			if (clearTimeout(this.jobsTimer), !this.source) return;
+			try {
+				this.jobs = await this.source.exportList();
+			} catch {}
+			let e = this.jobs.some((e) => e.status === "queued" || e.status === "running");
+			(e || this.exportsOpen || this.exportOpen) && (this.jobsTimer = window.setTimeout(this.pollJobs, e ? 1e3 : 5e3));
+		}, this.openExports = async () => {
+			this.exportsOpen = !0, this.pollJobs(), await this.updateComplete, this.renderRoot.querySelector("#exports")?.showModal();
+		}, this.closeExports = () => {
+			this.renderRoot.querySelector("#exports")?.close(), this.exportsOpen = !1;
 		}, this.closeExport = () => {
-			this.exp.phase === "running" && this.exportAbort?.abort(), this.renderRoot.querySelector("#export")?.close(), this.exportOpen = !1;
-			let e = this.exp.url;
-			e?.startsWith("blob:") && setTimeout(() => URL.revokeObjectURL(e), 6e4);
+			this.renderRoot.querySelector("#export")?.close(), this.exportOpen = !1;
 		}, this.openConfig = async () => {
 			this.draft = {
 				...this.cfg,
@@ -14782,6 +14785,10 @@ var Jl = [
     .err { color: var(--cc-offline); font-size: var(--cc-fs-s); }
     dialog { background: var(--cc-surface); color: var(--cc-text); border: 1px solid var(--cc-line); border-radius: var(--cc-radius-3); padding: 12px; width: min(520px, calc(100vw - 16px)); max-height: calc(100vh - 32px); overflow: auto; overscroll-behavior: contain; }
     dialog::backdrop { background: rgba(0,0,0,.6); }
+    .jobs { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+    .jobs li { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; padding: 8px; background: var(--cc-surface-2); border-radius: var(--cc-radius-2); }
+    .jobs .js { grid-column: 1; color: var(--cc-text-2); font-size: var(--cc-fs-s); }
+    .jobs .ja { grid-column: 2; grid-row: 1 / 3; display: flex; gap: 6px; align-items: center; }
     dialog h2 { font-size: var(--cc-fs-l); margin: 0 0 8px; }
     .field { display: grid; grid-template-columns: 80px minmax(0, 1fr); align-items: center; gap: 6px; margin: 6px 0; }
     .adj { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
@@ -14809,7 +14816,7 @@ var Jl = [
 		super.connectedCallback(), document.addEventListener("visibilitychange", this.onVis), window.addEventListener("keydown", this.onKey), this.isDemo() && !this.source && this.init(new He());
 	}
 	disconnectedCallback() {
-		super.disconnectedCallback(), document.removeEventListener("visibilitychange", this.onVis), window.removeEventListener("keydown", this.onKey), clearInterval(this.demoTimer), this.exportAbort?.abort(), this.exp.url && (URL.revokeObjectURL(this.exp.url), this.exp = {
+		super.disconnectedCallback(), document.removeEventListener("visibilitychange", this.onVis), window.removeEventListener("keydown", this.onKey), clearInterval(this.demoTimer), this.exportAbort?.abort(), clearTimeout(this.jobsTimer), this.exp.url && (URL.revokeObjectURL(this.exp.url), this.exp = {
 			...this.exp,
 			url: void 0
 		});
@@ -14828,7 +14835,7 @@ var Jl = [
 				...this.exp,
 				pre: t.export.pre,
 				post: t.export.post
-			}, this.selected = this.slotCams()[0]?.name ?? "", this.days = $e(e.now(), e.tz), n.length || (this.loadError = "Nenašel jsem žádné kamery z integrace Frigate."), this.loadSummary();
+			}, this.selected = this.slotCams()[0]?.name ?? "", this.days = $e(e.now(), e.tz), n.length || (this.loadError = "Nenašel jsem žádné kamery z integrace Frigate."), this.loadSummary(), this.pollJobs();
 		} catch (e) {
 			this.loadError = `Nepodařilo se načíst kamery z Frigate: ${e instanceof Error ? e.message : e}`;
 		}
@@ -14997,8 +15004,30 @@ var Jl = [
 			[e]: n
 		}, this.planExport();
 	}
+	async downloadJob(e) {
+		if (this.source) try {
+			let t = await this.source.exportFileUrl(e.file);
+			if (ql()) window.open(t, "_blank", "noopener");
+			else {
+				let n = document.createElement("a");
+				n.href = t, n.download = e.file, n.rel = "noopener", document.body.appendChild(n), n.click(), n.remove();
+			}
+		} catch (e) {
+			this.loadError = `Odkaz ke stažení se nepodařilo vytvořit (${e instanceof Error ? e.message : e}).`;
+		}
+	}
+	async deleteJob(e) {
+		if (this.source && confirm(`Smazat export ${e.file}? Soubor bude nenávratně odstraněn.`)) {
+			try {
+				await this.source.exportDelete(e.id);
+			} catch (e) {
+				this.loadError = `Export se nepodařilo smazat (${e instanceof Error ? e.message : e}).`;
+			}
+			this.pollJobs();
+		}
+	}
 	fileName(e, t) {
-		return `${this.camTitle(e).normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || e.name}_${rt(t, this.tz)}${this.source?.demo ? "_DEMO.txt" : ".mp4"}`;
+		return `${this.camTitle(e).normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || e.name}_${rt(t, this.tz)}.mp4`;
 	}
 	render() {
 		if (!this.source) return P`<div class="app"><header><h1>Kamery</h1></header><p>Načítám…</p></div>`;
@@ -15011,6 +15040,7 @@ var Jl = [
 		}))}>☰</button>` : F}
         ${this.maximized ? P`<button @click=${() => this.maximized = !1}>← Zpět</button>` : F}
         <h1>${this.maximized ? this.camTitle(n) : "Kamery"}</h1>
+        <button aria-label="Uložené exporty" @click=${this.openExports}>⇩ Exporty${this.jobs.some((e) => e.status === "queued" || e.status === "running") ? " ◌" : ""}</button>
         <button aria-label="Nastavení kamer" @click=${this.openConfig}>⚙ Kamery</button>
       </header>
       ${this.source.demo ? P`<div class="demo-bar" role="note">DEMO: ukázková data, nejde o skutečné kamery.</div>` : F}
@@ -15053,6 +15083,7 @@ var Jl = [
       </div>
       ${this.exportOpen ? this.renderExport(n) : F}
       ${this.configOpen ? this.renderConfig() : F}
+      ${this.exportsOpen ? this.renderExports() : F}
     </div>`;
 	}
 	renderPtz(e) {
@@ -15135,34 +15166,63 @@ var Jl = [
     </div></div>`;
 	}
 	renderExport(e) {
-		let t = this.exp, n = t.plan, r = (e) => `${Math.floor(e / 60)} min ${Math.round(e % 60)} s`, i = (e) => `${(e / 1048576).toFixed(1).replace(".", ",")} MB`, a = t.phase === "running", o = (e) => P`<div class="adj">
-      <button ?disabled=${a} @click=${() => this.adjExport(e, e === "pre" ? 60 : -60)}>−1 min</button>
-      <button ?disabled=${a} @click=${() => this.adjExport(e, e === "pre" ? 10 : -10)}>−10 s</button>
-      <button ?disabled=${a} @click=${() => this.adjExport(e, e === "pre" ? -10 : 10)}>+10 s</button>
-      <button ?disabled=${a} @click=${() => this.adjExport(e, e === "pre" ? -60 : 60)}>+1 min</button></div>`;
+		let t = this.exp, n = t.plan, r = (e) => `${Math.floor(e / 60)} min ${Math.round(e % 60)} s`, i = (e) => P`<div class="adj">
+      <button ?disabled=${!1} @click=${() => this.adjExport(e, e === "pre" ? 60 : -60)}>−1 min</button>
+      <button ?disabled=${!1} @click=${() => this.adjExport(e, e === "pre" ? 10 : -10)}>−10 s</button>
+      <button ?disabled=${!1} @click=${() => this.adjExport(e, e === "pre" ? -10 : 10)}>+10 s</button>
+      <button ?disabled=${!1} @click=${() => this.adjExport(e, e === "pre" ? -60 : 60)}>+1 min</button></div>`;
 		return P`<dialog id="export" @cancel=${(e) => {
 			e.preventDefault(), this.closeExport();
 		}}>
       <h2>Export záznamu: ${this.camTitle(e)}</h2>
-      <div class="field"><span>Začátek</span><span class="num">${tt(t.marked - t.pre, this.tz)} (−${r(t.pre)})</span></div>${o("pre")}
-      <div class="field"><span>Konec</span><span class="num">${tt(n?.end ?? t.marked + t.post, this.tz)} (+${r(n ? n.end - t.marked : t.post)}${n && n.end < t.marked + t.post ? ", omezeno na aktuální čas" : ""})</span></div>${o("post")}
+      <div class="field"><span>Začátek</span><span class="num">${tt(t.marked - t.pre, this.tz)} (−${r(t.pre)})</span></div>${i("pre")}
+      <div class="field"><span>Konec</span><span class="num">${tt(n?.end ?? t.marked + t.post, this.tz)} (+${r(n ? n.end - t.marked : t.post)}${n && n.end < t.marked + t.post ? ", omezeno na aktuální čas" : ""})</span></div>${i("post")}
       <p class="num">Označený čas ${tt(t.marked, this.tz)}. ${n ? `Délka ${r(n.total)}${n.covered < n.total - 5 ? `, záznam pokrývá ${r(n.covered)} (mezery budou ve videu vynechány)` : ""}.` : ""}</p>
       ${n && !n.ok && t.phase === "edit" ? P`<p class="err" role="alert">⚠ ${{
 			no_recording: "V tomto rozsahu není žádný záznam.",
 			too_long: "Export může mít nejvýš 60 minut.",
 			empty: "Rozsah je prázdný."
 		}[n.reason ?? ""] ?? "Export nejde připravit."}</p>` : F}
-      ${a ? P`<progress max=${t.total ?? 1} value=${t.total ? t.got : 0} aria-label="Průběh exportu"></progress>
-        <p role="status" class="num">Stahuji… ${i(t.got)}${t.total ? ` z ${i(t.total)}` : ""}</p>` : F}
       ${t.phase === "checking" ? P`<p role="status">Ověřuji dostupnost záznamu…</p>` : F}
-      ${t.phase === "done" ? P`<p role="status">✓ Hotovo, ${i(t.got)}: <span translate="no">${t.file}</span></p>` : F}
       ${t.phase === "error" ? P`<p class="err" role="alert">⚠ ${t.error}</p>` : F}
-      ${t.phase === "handed" ? P`<p role="status">⇩ Záznam ověřen a stahování předáno telefonu. Průběh a dokončení ukazuje Android v oznámeních, soubor <span translate="no">${t.file}</span> bude ve Stažených souborech. Kdyby stahování nezačalo, otevřete ho v prohlížeči (odkaz platí 5 minut).</p>
-        <p><button @click=${() => window.open(t.url, "_blank", "noopener")}>Otevřít v prohlížeči</button></p>` : F}
+      ${t.phase === "queued" ? this.renderJobLine(this.jobs.find((e) => e.id === t.jobId)) : F}
       <div class="actions">
-        <button @click=${this.closeExport}>${a ? "Zrušit" : "Zavřít"}</button>
-        ${t.phase === "done" ? P`<button class="primary" @click=${this.download}>⇩ Stáhnout znovu</button>` : t.phase === "handed" ? P`<button class="primary" @click=${this.runExport}>⇩ Stáhnout znovu</button>` : t.phase === "error" ? P`<button class="primary" @click=${this.planExport}>Zkusit znovu</button>` : P`<button class="primary" ?disabled=${!n?.ok || t.phase !== "edit"} @click=${this.runExport}>Exportovat MP4</button>`}
+        <button @click=${this.closeExport}>Zavřít</button>
+        ${t.phase === "queued" ? P`<button @click=${() => {
+			this.closeExport(), this.openExports();
+		}}>Seznam exportů</button>` : t.phase === "error" ? P`<button class="primary" @click=${this.planExport}>Zkusit znovu</button>` : P`<button class="primary" ?disabled=${!n?.ok || t.phase !== "edit"} @click=${this.runExport}>Exportovat do složky</button>`}
       </div>
+    </dialog>`;
+	}
+	renderJobLine(e) {
+		if (!e) return P`<p role="status">Zařazuji…</p>`;
+		let t = (e) => `${(e / 1048576).toFixed(1).replace(".", ",")} MB`;
+		switch (e.status) {
+			case "queued": return P`<p role="status">◌ Ve frontě…</p>`;
+			case "running": return P`<p role="status" class="num">◌ Exportuji… ${t(e.bytes)}</p>`;
+			case "error": return P`<p class="err" role="alert">⚠ ${e.error || "Export selhal."}</p>`;
+			default: return P`<p role="status">✓ Uloženo do složky exportů (${t(e.bytes)}): <span translate="no">${e.file}</span></p>
+        <p><button class="primary" @click=${() => this.downloadJob(e)}>⇩ Stáhnout</button></p>`;
+		}
+	}
+	renderExports() {
+		let e = (e) => `${(e / 1048576).toFixed(1).replace(".", ",")} MB`, t = (e) => {
+			let t = Ke(e, this.tz);
+			return `${t.day}. ${t.month}.`;
+		};
+		return P`<dialog id="exports" @cancel=${(e) => {
+			e.preventDefault(), this.closeExports();
+		}}>
+      <h2>Exporty</h2>
+      <p class="hint">Uložené ve složce <b translate="no">cctv_exporty</b> (Média → Místní média). Nic se nemaže automaticky.${ql() ? " V aplikaci se soubor otevře v prohlížeči telefonu, odkud se stáhne." : ""}</p>
+      ${this.jobs.length ? P`<ul class="jobs">${this.jobs.map((n) => P`<li>
+        <div class="jt"><b translate="no">${n.title || n.camera}</b> <span class="num">${t(n.start)} ${tt(n.start, this.tz)}–${tt(n.end, this.tz)}</span></div>
+        <div class="js num">${n.status === "done" ? `✓ ${e(n.bytes)}` : n.status === "error" ? P`<span class="err">⚠ ${n.error}</span>` : n.status === "running" ? `◌ Exportuji… ${e(n.bytes)}` : "◌ Ve frontě"}</div>
+        <div class="ja">
+          ${n.status === "done" ? P`<button class="primary" @click=${() => this.downloadJob(n)}>⇩ Stáhnout</button>` : F}
+          ${this.cfg.is_admin && (n.status === "done" || n.status === "error") ? P`<button aria-label=${`Smazat ${n.file}`} @click=${() => this.deleteJob(n)}>Smazat</button>` : F}
+        </div></li>`)}</ul>` : P`<p>Zatím žádné exporty.</p>`}
+      <div class="actions"><button @click=${this.closeExports}>Zavřít</button></div>
     </dialog>`;
 	}
 	renderConfig() {
@@ -15209,4 +15269,4 @@ var Jl = [
     </dialog>`;
 	}
 };
-R([I({ attribute: !1 })], $.prototype, "hass", void 0), R([I({ type: Boolean })], $.prototype, "narrow", void 0), R([I({ attribute: !1 })], $.prototype, "panel", void 0), R([L()], $.prototype, "source", void 0), R([L()], $.prototype, "cams", void 0), R([L()], $.prototype, "cfg", void 0), R([L()], $.prototype, "selected", void 0), R([L()], $.prototype, "maximized", void 0), R([L()], $.prototype, "mode", void 0), R([L()], $.prototype, "days", void 0), R([L()], $.prototype, "dayIdx", void 0), R([L()], $.prototype, "winStart", void 0), R([L()], $.prototype, "cursor", void 0), R([L()], $.prototype, "scrubTs", void 0), R([L()], $.prototype, "hourSet", void 0), R([L()], $.prototype, "segments", void 0), R([L()], $.prototype, "ranges", void 0), R([L()], $.prototype, "reviews", void 0), R([L()], $.prototype, "playing", void 0), R([L()], $.prototype, "rate", void 0), R([L()], $.prototype, "seekTo", void 0), R([L()], $.prototype, "seekSeq", void 0), R([L()], $.prototype, "notice", void 0), R([L()], $.prototype, "playState", void 0), R([L()], $.prototype, "sound", void 0), R([L()], $.prototype, "ptzOpen", void 0), R([L()], $.prototype, "visible", void 0), R([L()], $.prototype, "loadError", void 0), R([L()], $.prototype, "timeInput", void 0), R([L()], $.prototype, "timeError", void 0), R([L()], $.prototype, "ptzError", void 0), R([L()], $.prototype, "ptzActive", void 0), R([L()], $.prototype, "configOpen", void 0), R([L()], $.prototype, "draft", void 0), R([L()], $.prototype, "exportOpen", void 0), R([L()], $.prototype, "exp", void 0), $ = R([Ae("frigate-cctv-panel")], $);
+R([I({ attribute: !1 })], $.prototype, "hass", void 0), R([I({ type: Boolean })], $.prototype, "narrow", void 0), R([I({ attribute: !1 })], $.prototype, "panel", void 0), R([L()], $.prototype, "source", void 0), R([L()], $.prototype, "cams", void 0), R([L()], $.prototype, "cfg", void 0), R([L()], $.prototype, "selected", void 0), R([L()], $.prototype, "maximized", void 0), R([L()], $.prototype, "mode", void 0), R([L()], $.prototype, "days", void 0), R([L()], $.prototype, "dayIdx", void 0), R([L()], $.prototype, "winStart", void 0), R([L()], $.prototype, "cursor", void 0), R([L()], $.prototype, "scrubTs", void 0), R([L()], $.prototype, "hourSet", void 0), R([L()], $.prototype, "segments", void 0), R([L()], $.prototype, "ranges", void 0), R([L()], $.prototype, "reviews", void 0), R([L()], $.prototype, "playing", void 0), R([L()], $.prototype, "rate", void 0), R([L()], $.prototype, "seekTo", void 0), R([L()], $.prototype, "seekSeq", void 0), R([L()], $.prototype, "notice", void 0), R([L()], $.prototype, "playState", void 0), R([L()], $.prototype, "sound", void 0), R([L()], $.prototype, "ptzOpen", void 0), R([L()], $.prototype, "visible", void 0), R([L()], $.prototype, "loadError", void 0), R([L()], $.prototype, "timeInput", void 0), R([L()], $.prototype, "timeError", void 0), R([L()], $.prototype, "ptzError", void 0), R([L()], $.prototype, "ptzActive", void 0), R([L()], $.prototype, "configOpen", void 0), R([L()], $.prototype, "draft", void 0), R([L()], $.prototype, "exportOpen", void 0), R([L()], $.prototype, "exp", void 0), R([L()], $.prototype, "jobs", void 0), R([L()], $.prototype, "exportsOpen", void 0), $ = R([Ae("frigate-cctv-panel")], $);

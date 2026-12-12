@@ -1,6 +1,6 @@
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { CameraInfo, DataSource, PanelConfig, PtzDir, ReviewItem } from "../api/types";
+import type { CameraInfo, DataSource, ExportJob, PanelConfig, PtzDir, ReviewItem } from "../api/types";
 import { DEFAULT_CONFIG } from "../api/types";
 import { HassSource, type Hass } from "../api/hass-source";
 import { DemoSource } from "../demo/demo-source";
@@ -20,10 +20,10 @@ import "./cc-daybar";
 
 type Mode = "live" | "record";
 interface Notice { text: string; target?: number }
-type ExportPhase = "edit" | "checking" | "running" | "done" | "handed" | "error";
+type ExportPhase = "edit" | "checking" | "queued" | "error";
 interface ExportState {
   phase: ExportPhase; pre: number; post: number; marked: number; plan?: ExportPlan;
-  got: number; total: number | null; error?: string; file?: string; url?: string;
+  got: number; total: number | null; error?: string; file?: string; url?: string; jobId?: string;
 }
 
 function isCompanionApp(): boolean {
@@ -74,6 +74,9 @@ export class FrigateCctvPanel extends LitElement {
   @state() private exportOpen = false;
   @state() private exp: ExportState = { phase: "edit", pre: 120, post: 300, marked: 0, got: 0, total: null };
   private exportAbort?: AbortController;
+  @state() private jobs: ExportJob[] = [];
+  @state() private exportsOpen = false;
+  private jobsTimer?: number;
   private summaryCache = new Map<string, { at: number; set: Map<number, unknown> }>();
   private demoTimer?: number;
   private loadSeq = 0;
@@ -130,6 +133,10 @@ export class FrigateCctvPanel extends LitElement {
     .err { color: var(--cc-offline); font-size: var(--cc-fs-s); }
     dialog { background: var(--cc-surface); color: var(--cc-text); border: 1px solid var(--cc-line); border-radius: var(--cc-radius-3); padding: 12px; width: min(520px, calc(100vw - 16px)); max-height: calc(100vh - 32px); overflow: auto; overscroll-behavior: contain; }
     dialog::backdrop { background: rgba(0,0,0,.6); }
+    .jobs { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+    .jobs li { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; padding: 8px; background: var(--cc-surface-2); border-radius: var(--cc-radius-2); }
+    .jobs .js { grid-column: 1; color: var(--cc-text-2); font-size: var(--cc-fs-s); }
+    .jobs .ja { grid-column: 2; grid-row: 1 / 3; display: flex; gap: 6px; align-items: center; }
     dialog h2 { font-size: var(--cc-fs-l); margin: 0 0 8px; }
     .field { display: grid; grid-template-columns: 80px minmax(0, 1fr); align-items: center; gap: 6px; margin: 6px 0; }
     .adj { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
@@ -166,6 +173,7 @@ export class FrigateCctvPanel extends LitElement {
     window.removeEventListener("keydown", this.onKey);
     clearInterval(this.demoTimer);
     this.exportAbort?.abort();
+    clearTimeout(this.jobsTimer);
     if (this.exp.url) { URL.revokeObjectURL(this.exp.url); this.exp = { ...this.exp, url: undefined }; }
   }
   private isDemo() { return new URLSearchParams(location.search).has("demo"); }
@@ -191,6 +199,7 @@ export class FrigateCctvPanel extends LitElement {
       this.days = last7Days(src.now(), src.tz);
       if (!cams.length) this.loadError = "Nenašel jsem žádné kamery z integrace Frigate.";
       this.loadSummary();
+      this.pollJobs();
     } catch (e) {
       this.loadError = `Nepodařilo se načíst kamery z Frigate: ${e instanceof Error ? e.message : e}`;
     }
@@ -433,48 +442,59 @@ export class FrigateCctvPanel extends LitElement {
   private runExport = async () => {
     const c = this.cam(); const p = this.exp.plan;
     if (!c || !p?.ok || !this.source) return;
-    this.exportAbort = new AbortController();
-    const name = this.fileName(c, p.start);
-    this.exp = { ...this.exp, phase: "running", got: 0, total: null };
+    const file = this.fileName(c, p.start);
     try {
-      // Inside the Home Assistant app a large Blob crashes the WebView bridge:
-      // hand a short-lived signed URL to the phone's download manager instead.
-      if (isCompanionApp()) {
-        const url = await this.source.exportUrl(c.name, p.start, p.end, name);
-        if (url) {
-          const a = document.createElement("a");
-          a.href = url; a.download = name; a.rel = "noopener";
-          document.body.appendChild(a); a.click(); a.remove();
-          this.exp = { ...this.exp, phase: "handed", file: name, url };
-          return;
-        }
-      }
-      const blob = await this.source.exportClip(c.name, p.start, p.end, (got, total) => { this.exp = { ...this.exp, got, total }; }, this.exportAbort.signal);
-      if (this.exp.url?.startsWith("blob:")) URL.revokeObjectURL(this.exp.url);
-      const url = URL.createObjectURL(blob);
-      this.exp = { ...this.exp, phase: "done", got: blob.size, file: name, url };
-      this.download();
+      const job = await this.source.exportStart({ camera: c.name, title: this.camTitle(c), start: p.start, end: p.end, file });
+      this.exp = { ...this.exp, phase: "queued", jobId: job.id, file: job.file };
+      this.jobs = [job, ...this.jobs.filter((j) => j.id !== job.id)];
+      this.pollJobs();
     } catch (err) {
-      const aborted = (err as Error)?.name === "AbortError";
-      this.exp = { ...this.exp, phase: "error", error: aborted ? "Export zrušen." : `Export selhal (${err instanceof Error ? err.message : err}). Zkuste to znovu.` };
+      this.exp = { ...this.exp, phase: "error", error: `Export se nepodařilo zařadit (${err instanceof Error ? err.message : err}).` };
     }
   };
-  private download = () => {
-    if (!this.exp.url || !this.exp.file) return;
-    const a = document.createElement("a");
-    a.href = this.exp.url; a.download = this.exp.file; a.rel = "noopener";
-    document.body.appendChild(a); a.click(); a.remove();
+  /** Refresh the export list while something is pending or a dialog shows it. */
+  private pollJobs = async () => {
+    clearTimeout(this.jobsTimer);
+    if (!this.source) return;
+    try { this.jobs = await this.source.exportList(); } catch { /* keep last */ }
+    const pending = this.jobs.some((j) => j.status === "queued" || j.status === "running");
+    if (pending || this.exportsOpen || this.exportOpen) this.jobsTimer = window.setTimeout(this.pollJobs, pending ? 1000 : 5000);
   };
+  private async downloadJob(j: ExportJob) {
+    if (!this.source) return;
+    try {
+      const url = await this.source.exportFileUrl(j.file);
+      if (isCompanionApp()) {
+        // The HA app crashes on in-app downloads of large files: open it in the phone's browser.
+        window.open(url, "_blank", "noopener");
+      } else {
+        const a = document.createElement("a");
+        a.href = url; a.download = j.file; a.rel = "noopener";
+        document.body.appendChild(a); a.click(); a.remove();
+      }
+    } catch (err) {
+      this.loadError = `Odkaz ke stažení se nepodařilo vytvořit (${err instanceof Error ? err.message : err}).`;
+    }
+  }
+  private async deleteJob(j: ExportJob) {
+    if (!this.source || !confirm(`Smazat export ${j.file}? Soubor bude nenávratně odstraněn.`)) return;
+    try { await this.source.exportDelete(j.id); } catch (err) { this.loadError = `Export se nepodařilo smazat (${err instanceof Error ? err.message : err}).`; }
+    this.pollJobs();
+  }
+  private openExports = async () => {
+    this.exportsOpen = true;
+    this.pollJobs();
+    await this.updateComplete;
+    this.renderRoot.querySelector<HTMLDialogElement>("#exports")?.showModal();
+  };
+  private closeExports = () => { this.renderRoot.querySelector<HTMLDialogElement>("#exports")?.close(); this.exportsOpen = false; };
   private fileName(c: CameraInfo, start: number) {
     const base = this.camTitle(c).normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || c.name;
-    return `${base}_${fileStamp(start, this.tz)}${this.source?.demo ? "_DEMO.txt" : ".mp4"}`;
+    return `${base}_${fileStamp(start, this.tz)}.mp4`;
   }
   private closeExport = () => {
-    if (this.exp.phase === "running") this.exportAbort?.abort();
     this.renderRoot.querySelector<HTMLDialogElement>("#export")?.close();
     this.exportOpen = false;
-    const url = this.exp.url;
-    if (url?.startsWith("blob:")) setTimeout(() => URL.revokeObjectURL(url), 60000);
   };
 
   // ---------- config ----------
@@ -507,6 +527,7 @@ export class FrigateCctvPanel extends LitElement {
         ${this.narrow ? html`<button aria-label="Menu" @click=${() => this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true }))}>☰</button>` : nothing}
         ${this.maximized ? html`<button @click=${() => (this.maximized = false)}>← Zpět</button>` : nothing}
         <h1>${this.maximized ? this.camTitle(c) : "Kamery"}</h1>
+        <button aria-label="Uložené exporty" @click=${this.openExports}>⇩ Exporty${this.jobs.some((j) => j.status === "queued" || j.status === "running") ? " ◌" : ""}</button>
         <button aria-label="Nastavení kamer" @click=${this.openConfig}>⚙ Kamery</button>
       </header>
       ${this.source.demo ? html`<div class="demo-bar" role="note">DEMO: ukázková data, nejde o skutečné kamery.</div>` : nothing}
@@ -542,6 +563,7 @@ export class FrigateCctvPanel extends LitElement {
       </div>
       ${this.exportOpen ? this.renderExport(c) : nothing}
       ${this.configOpen ? this.renderConfig() : nothing}
+      ${this.exportsOpen ? this.renderExports() : nothing}
     </div>`;
   }
 
@@ -643,7 +665,7 @@ export class FrigateCctvPanel extends LitElement {
     const e = this.exp; const p = e.plan;
     const fmtDur = (s: number) => `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
     const mb = (b: number) => `${(b / 1048576).toFixed(1).replace(".", ",")} MB`;
-    const busy = e.phase === "running";
+    const busy = false;
     // "pre" grows when moving the start earlier; "post" grows when moving the end later.
     const adj = (w: "pre" | "post") => html`<div class="adj">
       <button ?disabled=${busy} @click=${() => this.adjExport(w, w === "pre" ? 60 : -60)}>−1 min</button>
@@ -657,20 +679,44 @@ export class FrigateCctvPanel extends LitElement {
       <div class="field"><span>Konec</span><span class="num">${formatHMS(p?.end ?? e.marked + e.post, this.tz)} (+${fmtDur(p ? p.end - e.marked : e.post)}${p && p.end < e.marked + e.post ? ", omezeno na aktuální čas" : ""})</span></div>${adj("post")}
       <p class="num">Označený čas ${formatHMS(e.marked, this.tz)}. ${p ? `Délka ${fmtDur(p.total)}${p.covered < p.total - 5 ? `, záznam pokrývá ${fmtDur(p.covered)} (mezery budou ve videu vynechány)` : ""}.` : ""}</p>
       ${p && !p.ok && e.phase === "edit" ? html`<p class="err" role="alert">⚠ ${reason[p.reason ?? ""] ?? "Export nejde připravit."}</p>` : nothing}
-      ${busy ? html`<progress max=${e.total ?? 1} value=${e.total ? e.got : 0} aria-label="Průběh exportu"></progress>
-        <p role="status" class="num">Stahuji… ${mb(e.got)}${e.total ? ` z ${mb(e.total)}` : ""}</p>` : nothing}
       ${e.phase === "checking" ? html`<p role="status">Ověřuji dostupnost záznamu…</p>` : nothing}
-      ${e.phase === "done" ? html`<p role="status">✓ Hotovo, ${mb(e.got)}: <span translate="no">${e.file}</span></p>` : nothing}
       ${e.phase === "error" ? html`<p class="err" role="alert">⚠ ${e.error}</p>` : nothing}
-      ${e.phase === "handed" ? html`<p role="status">⇩ Záznam ověřen a stahování předáno telefonu. Průběh a dokončení ukazuje Android v oznámeních, soubor <span translate="no">${e.file}</span> bude ve Stažených souborech. Kdyby stahování nezačalo, otevřete ho v prohlížeči (odkaz platí 5 minut).</p>
-        <p><button @click=${() => window.open(e.url, "_blank", "noopener")}>Otevřít v prohlížeči</button></p>` : nothing}
+      ${e.phase === "queued" ? this.renderJobLine(this.jobs.find((j) => j.id === e.jobId)) : nothing}
       <div class="actions">
-        <button @click=${this.closeExport}>${busy ? "Zrušit" : "Zavřít"}</button>
-        ${e.phase === "done" ? html`<button class="primary" @click=${this.download}>⇩ Stáhnout znovu</button>`
-          : e.phase === "handed" ? html`<button class="primary" @click=${this.runExport}>⇩ Stáhnout znovu</button>`
+        <button @click=${this.closeExport}>Zavřít</button>
+        ${e.phase === "queued" ? html`<button @click=${() => { this.closeExport(); this.openExports(); }}>Seznam exportů</button>`
           : e.phase === "error" ? html`<button class="primary" @click=${this.planExport}>Zkusit znovu</button>`
-          : html`<button class="primary" ?disabled=${!p?.ok || e.phase !== "edit"} @click=${this.runExport}>Exportovat MP4</button>`}
+          : html`<button class="primary" ?disabled=${!p?.ok || e.phase !== "edit"} @click=${this.runExport}>Exportovat do složky</button>`}
       </div>
+    </dialog>`;
+  }
+
+  private renderJobLine(j?: ExportJob) {
+    if (!j) return html`<p role="status">Zařazuji…</p>`;
+    const mb = (b: number) => `${(b / 1048576).toFixed(1).replace(".", ",")} MB`;
+    switch (j.status) {
+      case "queued": return html`<p role="status">◌ Ve frontě…</p>`;
+      case "running": return html`<p role="status" class="num">◌ Exportuji… ${mb(j.bytes)}</p>`;
+      case "error": return html`<p class="err" role="alert">⚠ ${j.error || "Export selhal."}</p>`;
+      default: return html`<p role="status">✓ Uloženo do složky exportů (${mb(j.bytes)}): <span translate="no">${j.file}</span></p>
+        <p><button class="primary" @click=${() => this.downloadJob(j)}>⇩ Stáhnout</button></p>`;
+    }
+  }
+
+  private renderExports() {
+    const mb = (b: number) => `${(b / 1048576).toFixed(1).replace(".", ",")} MB`;
+    const day = (t: number) => { const z = zonedParts(t, this.tz); return `${z.day}. ${z.month}.`; };
+    return html`<dialog id="exports" @cancel=${(ev: Event) => { ev.preventDefault(); this.closeExports(); }}>
+      <h2>Exporty</h2>
+      <p class="hint">Uložené ve složce <b translate="no">cctv_exporty</b> (Média → Místní média). Nic se nemaže automaticky.${isCompanionApp() ? " V aplikaci se soubor otevře v prohlížeči telefonu, odkud se stáhne." : ""}</p>
+      ${this.jobs.length ? html`<ul class="jobs">${this.jobs.map((j) => html`<li>
+        <div class="jt"><b translate="no">${j.title || j.camera}</b> <span class="num">${day(j.start)} ${formatHMS(j.start, this.tz)}–${formatHMS(j.end, this.tz)}</span></div>
+        <div class="js num">${j.status === "done" ? `✓ ${mb(j.bytes)}` : j.status === "error" ? html`<span class="err">⚠ ${j.error}</span>` : j.status === "running" ? `◌ Exportuji… ${mb(j.bytes)}` : "◌ Ve frontě"}</div>
+        <div class="ja">
+          ${j.status === "done" ? html`<button class="primary" @click=${() => this.downloadJob(j)}>⇩ Stáhnout</button>` : nothing}
+          ${this.cfg.is_admin && (j.status === "done" || j.status === "error") ? html`<button aria-label=${`Smazat ${j.file}`} @click=${() => this.deleteJob(j)}>Smazat</button>` : nothing}
+        </div></li>`)}</ul>` : html`<p>Zatím žádné exporty.</p>`}
+      <div class="actions"><button @click=${this.closeExports}>Zavřít</button></div>
     </dialog>`;
   }
 

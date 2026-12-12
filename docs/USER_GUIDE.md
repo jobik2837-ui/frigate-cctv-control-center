@@ -31,7 +31,9 @@ Při přepnutí na jinou kameru zůstává stejný čas. Když tam záznam není
 
 ## Export
 
-V režimu ZÁZNAM nastavte čas a klepněte **⇩ Export**. Výchozí úsek je 2 minuty před a 5 minut po označeném čase, tlačítky ho změníte (max. 60 min). Panel nejdřív ověří, že v úseku je záznam, pak soubor stáhne (MP4 bez překódování, název `Kamera_RRRR-MM-DD_HH-MM-SS.mp4`). „Hotovo“ se ukáže až po stažení celého souboru. V aplikaci Home Assistant se stahování předá telefonu (oznámení Androidu, složka Stažené soubory); název souboru určí telefon a odkaz platí 5 minut. Hlášku „Hotovo“ ukazuje jen prohlížeč, který soubor stáhl sám.
+V režimu ZÁZNAM nastavte čas a klepněte **⇩ Export**. Výchozí úsek je 2 minuty před a 5 minut po označeném čase, tlačítky ho změníte (max. 60 min). Panel ověří, že v úseku je záznam, a **Exportovat do složky** zařadí export do fronty na serveru. Hotový soubor (MP4 bez překódování, název `Kamera_RRRR-MM-DD_HH-MM-SS.mp4`) se uloží do složky `cctv_exporty` (Média → Místní média) a nikdy se nemaže automaticky.
+
+Všechny exporty najdete pod tlačítkem **⇩ Exporty** v hlavičce. **⇩ Stáhnout**: v aplikaci Home Assistant se soubor otevře v prohlížeči telefonu a odtud se stáhne; v prohlížeči na PC se stáhne rovnou. **Smazat** může jen správce.
 
 ## Klávesy (PC)
 

@@ -36,9 +36,12 @@ export interface DataSource {
   snapshotUrl(cam: CameraInfo): string;
   vodUrl(cam: string, start: number, end: number): string;
   authHeader(): Promise<Record<string, string>>;
-  /** Short-lived signed URL the OS download manager can fetch without our token (null if unsupported). */
-  exportUrl(cam: string, start: number, end: number, fileName: string): Promise<string | null>;
-  exportClip(cam: string, start: number, end: number, onProgress: (bytes: number, total: number | null) => void, signal: AbortSignal): Promise<Blob>;
+  /** Queue a server-side export into the exports folder. */
+  exportStart(req: { camera: string; title: string; start: number; end: number; file: string }): Promise<ExportJob>;
+  exportList(): Promise<ExportJob[]>;
+  exportDelete(id: string): Promise<void>;
+  /** Short-lived signed download URL of a finished export. */
+  exportFileUrl(file: string): Promise<string>;
   ptzMove(cam: CameraInfo, dir: PtzDir): Promise<void>;
   ptzStop(cam: CameraInfo): Promise<void>;
   loadConfig(): Promise<PanelConfig>;
@@ -47,3 +50,8 @@ export interface DataSource {
 }
 
 export const DEFAULT_CONFIG: PanelConfig = { slots: [], names: {}, export: { pre: 120, post: 300 } };
+
+export interface ExportJob {
+  id: string; camera: string; title: string; start: number; end: number; file: string;
+  status: "queued" | "running" | "done" | "error"; bytes: number; error: string; created: number; finished: number;
+}

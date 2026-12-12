@@ -1,5 +1,5 @@
 import type { Segment, SummaryDay } from "../time/recordings";
-import { DEFAULT_CONFIG, type CameraInfo, type DataSource, type PanelConfig, type PtzDir, type ReviewItem } from "./types";
+import { DEFAULT_CONFIG, type CameraInfo, type ExportJob, type DataSource, type PanelConfig, type PtzDir, type ReviewItem } from "./types";
 
 /** Minimal shape of the `hass` object HA passes to custom panels. */
 export interface Hass {
@@ -93,28 +93,14 @@ export class HassSource implements DataSource {
     return { Authorization: `Bearer ${this.hass.auth.data.access_token}` };
   }
 
-  async exportUrl(cam: string, start: number, end: number, fileName: string): Promise<string | null> {
-    // Served by our integration: streams the clip with a Content-Disposition filename.
-    const path = `/api/frigate_cctv/export/${encodeURIComponent(this.instance)}/${encodeURIComponent(cam)}/${Math.floor(start)}/${Math.ceil(end)}?name=${encodeURIComponent(fileName)}`;
-    const r = await this.hass.callWS<{ path: string }>({ type: "auth/sign_path", path, expires: 300 });
-    return this.base() + r.path;
+  async exportStart(req: { camera: string; title: string; start: number; end: number; file: string }): Promise<ExportJob> {
+    return this.hass.callWS<ExportJob>({ type: "frigate_cctv/export/start", ...req, start: Math.floor(req.start), end: Math.ceil(req.end) });
   }
-
-  async exportClip(cam: string, start: number, end: number, onProgress: (b: number, t: number | null) => void, signal: AbortSignal): Promise<Blob> {
-    const res = await this.hass.fetchWithAuth(`/api/frigate/${this.instance}/recording/${encodeURIComponent(cam)}/start/${Math.floor(start)}/end/${Math.ceil(end)}`, { signal });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const type = res.headers.get("Content-Type") || "";
-    if (!type.includes("video")) throw new Error(`Neočekávaná odpověď serveru (${type || "bez typu"})`);
-    const total = Number(res.headers.get("Content-Length")) || null;
-    const reader = res.body!.getReader();
-    const parts: Uint8Array[] = []; let got = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      parts.push(value); got += value.length; onProgress(got, total);
-    }
-    if (got < 1024) throw new Error("Server vrátil prázdný soubor");
-    return new Blob(parts as BlobPart[], { type: "video/mp4" });
+  async exportList(): Promise<ExportJob[]> { return this.hass.callWS<ExportJob[]>({ type: "frigate_cctv/export/list" }); }
+  async exportDelete(id: string): Promise<void> { await this.hass.callWS({ type: "frigate_cctv/export/delete", export_id: id }); }
+  async exportFileUrl(file: string): Promise<string> {
+    const r = await this.hass.callWS<{ path: string }>({ type: "auth/sign_path", path: `/api/frigate_cctv/file/${encodeURIComponent(file)}`, expires: 300 });
+    return this.base() + r.path;
   }
 
   async ptzMove(cam: CameraInfo, dir: PtzDir) {

@@ -1,5 +1,5 @@
 import type { Segment, SummaryDay } from "../time/recordings";
-import { DEFAULT_CONFIG, type CameraInfo, type DataSource, type PanelConfig, type ReviewItem } from "../api/types";
+import { DEFAULT_CONFIG, type CameraInfo, type ExportJob, type DataSource, type PanelConfig, type ReviewItem } from "../api/types";
 
 /** Demo data: six fictional cameras. Never presented as real footage. */
 const CAMS: CameraInfo[] = [
@@ -70,17 +70,21 @@ export class DemoSource implements DataSource {
   snapshotUrl() { return ""; }
   vodUrl() { return ""; }
   async authHeader() { return {}; }
-  async exportUrl(): Promise<string | null> { return null; }
-
-  async exportClip(_cam: string, start: number, end: number, onProgress: (b: number, t: number | null) => void, signal: AbortSignal): Promise<Blob> {
-    const total = Math.round((end - start) * 2000);
-    for (let got = 0; got < total; got += total / 20) {
-      if (signal.aborted) throw new DOMException("aborted", "AbortError");
-      await new Promise((r) => setTimeout(r, 60)); onProgress(Math.round(got), total);
-    }
-    onProgress(total, total);
-    return new Blob([`DEMO EXPORT – nejde o skutečný záznam.\n${start}–${end}\n`], { type: "text/plain" });
+  private jobs: ExportJob[] = [];
+  async exportStart(req: { camera: string; title: string; start: number; end: number; file: string }): Promise<ExportJob> {
+    const job: ExportJob = { id: `demo${this.jobs.length + 1}`, ...req, file: req.file.replace(/\.mp4$/, "_DEMO.txt"), status: "queued", bytes: 0, error: "", created: Date.now() / 1000, finished: 0 };
+    this.jobs.unshift(job);
+    const total = Math.round((req.end - req.start) * 2000);
+    setTimeout(() => { job.status = "running"; }, 300);
+    const t = setInterval(() => { job.bytes += total / 8; if (job.bytes >= total) { job.bytes = total; job.status = "done"; job.finished = Date.now() / 1000; clearInterval(t); } }, 250);
+    return { ...job };
   }
+  async exportList(): Promise<ExportJob[]> { return this.jobs.map((j) => ({ ...j })); }
+  async exportDelete(id: string): Promise<void> { this.jobs = this.jobs.filter((j) => j.id !== id); }
+  async exportFileUrl(file: string): Promise<string> {
+    return URL.createObjectURL(new Blob([`DEMO EXPORT – nejde o skutečný záznam.\n${file}\n`], { type: "text/plain" }));
+  }
+
   async ptzMove() { await new Promise((r) => setTimeout(r, 50)); }
   async ptzStop() { /* demo */ }
   async loadConfig() { return { ...this.cfg }; }
