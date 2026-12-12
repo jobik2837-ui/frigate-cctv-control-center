@@ -1,0 +1,1 @@
+{"config":{"step":{"user":{"title":"Frigate CCTV Control Center","description":"Adds the CCTV panel to the sidebar. Requires the Frigate integration."}},"abort":{"single_instance_allowed":"Already configured."}}}

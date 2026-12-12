@@ -1,0 +1,1 @@
+{"config":{"step":{"user":{"title":"Frigate CCTV Control Center","description":"Přidá do bočního menu panel CCTV. Vyžaduje integraci Frigate."}},"abort":{"single_instance_allowed":"Už je nastaveno."}}}

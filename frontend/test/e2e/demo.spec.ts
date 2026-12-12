@@ -1,0 +1,75 @@
+import { expect, test } from "@playwright/test";
+
+const panel = (page: import("@playwright/test").Page) => page.locator("frigate-cctv-panel");
+
+test.beforeEach(async ({ page }) => {
+  await page.goto("/?demo");
+  await expect(panel(page).locator("cc-tile")).toHaveCount(6);
+});
+
+test("six tiles, demo clearly marked, no horizontal page scroll", async ({ page }) => {
+  await expect(panel(page).getByText("DEMO: ukázková data")).toBeVisible();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+  await expect(panel(page).locator("cc-tile").filter({ hasText: "Offline" })).toHaveCount(1);
+});
+
+test("live mode disables time navigation; record mode enables it", async ({ page }) => {
+  const p = panel(page);
+  await expect(p.getByRole("button", { name: "Zpět o 10 sekund" })).toBeDisabled();
+  await expect(p.getByRole("button", { name: "⇩ Export" })).toBeDisabled();
+  await p.getByRole("radio", { name: "▶ ZÁZNAM" }).click();
+  await expect(p.getByRole("button", { name: "Zpět o 10 sekund" })).toBeEnabled();
+  await expect(p.getByRole("radiogroup", { name: "Den" }).getByRole("radio")).toHaveCount(7);
+  const hours = await p.getByRole("radiogroup", { name: "Hodina" }).getByRole("radio").count();
+  expect([23, 24, 25]).toContain(hours);
+  await expect(p.getByRole("radiogroup", { name: "Den" }).getByRole("radio").last()).toContainText("dnes");
+});
+
+test("step buttons move the cursor by exactly ±10 s and ±1 s", async ({ page }) => {
+  const p = panel(page);
+  await p.getByRole("radio", { name: "▶ ZÁZNAM" }).click();
+  await p.getByRole("button", { name: "Pauza" }).click();
+  const time = p.locator(".head .time");
+  const read = async () => { const [h, m, s] = (await time.innerText()).split(":").map(Number); return h * 3600 + m * 60 + s; };
+  const t0 = await read();
+  await p.getByRole("button", { name: "Zpět o 10 sekund" }).click();
+  await expect.poll(read).toBe(t0 - 10);
+  await p.getByRole("button", { name: "Vpřed o 1 sekundu" }).click();
+  await expect.poll(read).toBe(t0 - 9);
+});
+
+test("switching camera keeps time and warns when it has no recording", async ({ page }) => {
+  const p = panel(page);
+  await p.getByRole("radio", { name: "▶ ZÁZNAM" }).click();
+  await p.getByRole("button", { name: "Pauza" }).click();
+  const before = await p.locator(".head .time").innerText();
+  await p.getByRole("button", { name: /DEMO Dvůr/ }).click();
+  await expect(p.locator(".head .time")).toHaveText(before);
+  await expect(p.getByRole("status").filter({ hasText: "nemá" })).toBeVisible();
+});
+
+test("export defaults to −2/+5 min and never claims success falsely", async ({ page }) => {
+  const p = panel(page);
+  await p.getByRole("radio", { name: "▶ ZÁZNAM" }).click();
+  // pick an earlier hour so the +5 min window is not clamped to "now"
+  await p.getByRole("radiogroup", { name: "Hodina" }).getByRole("radio", { disabled: false }).first().click();
+  await p.getByRole("button", { name: "⇩ Export" }).click();
+  const dlg = p.locator("dialog#export");
+  await expect(dlg).toContainText("−2 min 0 s");
+  await expect(dlg).toContainText("+5 min 0 s");
+  await expect(dlg.getByText("Hotovo")).toHaveCount(0);
+  const download = page.waitForEvent("download");
+  await dlg.getByRole("button", { name: "Exportovat MP4" }).click();
+  expect((await download).suggestedFilename()).toMatch(/_DEMO\.txt$/);
+  await expect(dlg).toContainText("Hotovo");
+});
+
+test("time input validates", async ({ page }) => {
+  const p = panel(page);
+  await p.getByRole("radio", { name: "▶ ZÁZNAM" }).click();
+  await p.locator(".head .time").click();
+  await p.getByLabel("Čas HH:MM:SS").fill("25:00");
+  await p.getByLabel("Čas HH:MM:SS").press("Enter");
+  await expect(p.getByRole("alert")).toContainText("neexistuje");
+});

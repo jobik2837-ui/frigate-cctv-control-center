@@ -1,0 +1,656 @@
+import { LitElement, css, html, nothing } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
+import type { CameraInfo, DataSource, PanelConfig, PtzDir, ReviewItem } from "../api/types";
+import { DEFAULT_CONFIG } from "../api/types";
+import { HassSource, type Hass } from "../api/hass-source";
+import { DemoSource } from "../demo/demo-source";
+import {
+  formatHMS, hoursOfDay, last7Days, parseTimeOfDay, fileStamp, zonedParts,
+  type DaySlot, type HourSlot,
+} from "../time/tz";
+import {
+  toRanges, isCovered, nearest, nextRangeStart, prevRangeStart, summaryToHourSet, hasRecordingIn,
+  planExport, type Range, type Segment, type ExportPlan,
+} from "../time/recordings";
+import { tokens } from "./styles";
+import "./cc-tile";
+import "./cc-timeline";
+import "./cc-playback";
+
+type Mode = "live" | "record";
+interface Notice { text: string; target?: number }
+type ExportPhase = "edit" | "checking" | "running" | "done" | "error";
+interface ExportState {
+  phase: ExportPhase; pre: number; post: number; marked: number; plan?: ExportPlan;
+  got: number; total: number | null; error?: string; file?: string; url?: string;
+}
+
+const RATES = [0.5, 1, 2, 4];
+
+@customElement("frigate-cctv-panel")
+export class FrigateCctvPanel extends LitElement {
+  @property({ attribute: false }) hass?: Hass;
+  @property({ type: Boolean }) narrow = false;
+  @property({ attribute: false }) panel?: { config?: Record<string, unknown> };
+
+  @state() private source?: DataSource;
+  @state() private cams: CameraInfo[] = [];
+  @state() private cfg: PanelConfig = { ...DEFAULT_CONFIG };
+  @state() private selected = "";
+  @state() private maximized = false;
+  @state() private mode: Mode = "live";
+  @state() private days: DaySlot[] = [];
+  @state() private dayIdx = 6;
+  @state() private hourIdx = 0;
+  @state() private cursor = 0;
+  @state() private scrubTs: number | null = null;
+  @state() private hourSet = new Map<number, unknown>();
+  @state() private segments: Segment[] = [];
+  @state() private ranges: Range[] = [];
+  @state() private reviews: ReviewItem[] = [];
+  @state() private playing = true;
+  @state() private rate = 1;
+  @state() private seekTo = 0;
+  @state() private seekSeq = 0;
+  @state() private notice?: Notice;
+  @state() private visible = true;
+  @state() private loadError = "";
+  @state() private timeInput = false;
+  @state() private timeError = "";
+  @state() private ptzError = "";
+  @state() private ptzActive: PtzDir | null = null;
+  @state() private configOpen = false;
+  @state() private draft?: PanelConfig;
+  @state() private exportOpen = false;
+  @state() private exp: ExportState = { phase: "edit", pre: 120, post: 300, marked: 0, got: 0, total: null };
+  private exportAbort?: AbortController;
+  private summaryCache = new Map<string, { at: number; set: Map<number, unknown> }>();
+  private demoTimer?: number;
+  private loadSeq = 0;
+
+  static styles = [tokens, css`
+    :host { display: block; min-height: 100%; background: var(--cc-bg); overflow-x: clip; }
+    .app { display: grid; grid-template-columns: minmax(0, 1fr); padding: 0 max(8px, var(--cc-safe-r)) calc(8px + var(--cc-safe-b)) max(8px, var(--cc-safe-l)); gap: 8px; max-width: 1600px; margin: 0 auto; }
+    header { display: flex; align-items: center; gap: 8px; min-height: 44px; padding-top: var(--cc-safe-t); }
+    header h1 { font-size: var(--cc-fs-l); font-weight: 600; margin: 0; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    header button { background: transparent; border-color: transparent; }
+    .demo-bar { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; font-size: var(--cc-fs-s); background:
+      linear-gradient(var(--cc-surface), var(--cc-surface)) padding-box, repeating-linear-gradient(45deg, var(--cc-demo) 0 4px, var(--cc-bg) 4px 8px) border-box;
+      border-left: 8px solid transparent; }
+    .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; width: min(100%, 147vh); justify-self: center; }
+    .grid.max { grid-template-columns: minmax(0, 1fr); }
+    .grid.max cc-tile:not([maximized]) { display: none; }
+    .grid.max cc-tile[maximized] { aspect-ratio: 16 / 9; height: auto; max-height: 75vh; }
+    .controls { display: grid; gap: 8px; min-width: 0; align-content: start; }
+    .switch { display: grid; grid-template-columns: 1fr 1fr; max-width: 420px; width: 100%; }
+    .switch button { min-height: 48px; font-size: var(--cc-fs-m); font-weight: 600; background: var(--cc-surface); border-radius: 0; }
+    .switch button:first-child { border-radius: var(--cc-radius-2) 0 0 var(--cc-radius-2); }
+    .switch button:last-child { border-radius: 0 var(--cc-radius-2) var(--cc-radius-2) 0; }
+    .switch button[aria-checked="true"].live { background: var(--cc-live); color: var(--cc-on-select); border-color: var(--cc-live); }
+    .switch button[aria-checked="true"].rec { background: var(--cc-rec); color: var(--cc-on-select); border-color: var(--cc-rec); }
+    .section { background: var(--cc-surface); border-radius: var(--cc-radius-3); padding: 8px; display: grid; gap: 8px; min-width: 0; }
+    .section.off { opacity: .55; }
+    .head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+    .head .cam { color: var(--cc-text-2); font-size: var(--cc-fs-s); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 120px; }
+    .time { font-size: var(--cc-fs-time); font-weight: 600; font-variant-numeric: tabular-nums; background: none; border: 0; padding: 0 4px; min-width: 0; color: var(--cc-text); }
+    .steps { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+    .steps button { padding: 0 2px; min-width: 0; min-height: 48px; }
+    .steps .play { border-color: var(--cc-rec); color: var(--cc-rec); font-size: var(--cc-fs-m); }
+    .steps .play:disabled { border-color: var(--cc-surface-2); color: var(--cc-disabled); }
+    .rates { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+    .rates button { min-width: 0; }
+    .rates button[aria-checked="true"]:not(:disabled) { background: var(--cc-select); color: var(--cc-on-select); border-color: var(--cc-select); }
+    .exportbtn { margin-left: auto; }
+    .notice { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--cc-fs-s); background: var(--cc-surface-2); border-left: 3px solid var(--cc-rec); padding: 4px 8px; border-radius: var(--cc-radius-2); }
+    .notice.err { border-left-color: var(--cc-offline); }
+    .hours { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 2px; }
+    .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+    .cell { min-width: 0; padding: 0; font-variant-numeric: tabular-nums; background: var(--cc-surface-2); border-radius: var(--cc-radius-1); }
+    .cell.avail { box-shadow: inset 0 -3px 0 var(--cc-avail); }
+    .cell.empty { background: var(--cc-disabled-bg); color: var(--cc-disabled); border-color: var(--cc-surface-2); }
+    .cell[aria-checked="true"] { background: var(--cc-select); color: var(--cc-on-select); border-color: var(--cc-select); box-shadow: none; }
+    .days .cell { min-height: 48px; display: grid; line-height: 1.1; align-content: center; }
+    .days small { font-size: var(--cc-fs-xs); opacity: .85; }
+    .ptz { display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(3, 56px); gap: 4px; justify-content: center; }
+    .ptz button { min-width: 56px; min-height: 56px; font-size: 20px; touch-action: none; user-select: none; -webkit-user-select: none; }
+    .ptz button.on { background: var(--cc-select); color: var(--cc-on-select); }
+    .ptz .c { grid-area: 2 / 2; display: grid; place-items: center; color: var(--cc-text-3); }
+    .hint { font-size: var(--cc-fs-xs); color: var(--cc-text-3); text-align: center; }
+    .err { color: var(--cc-offline); font-size: var(--cc-fs-s); }
+    dialog { background: var(--cc-surface); color: var(--cc-text); border: 1px solid var(--cc-line); border-radius: var(--cc-radius-3); padding: 12px; width: min(520px, calc(100vw - 16px)); max-height: calc(100vh - 32px); overflow: auto; overscroll-behavior: contain; }
+    dialog::backdrop { background: rgba(0,0,0,.6); }
+    dialog h2 { font-size: var(--cc-fs-l); margin: 0 0 8px; }
+    .field { display: grid; grid-template-columns: 80px minmax(0, 1fr); align-items: center; gap: 6px; margin: 6px 0; }
+    .adj { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+    .adj button { min-width: 0; padding: 0 2px; }
+    progress { width: 100%; height: 12px; accent-color: var(--cc-select); }
+    .cfgrow { display: grid; gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--cc-line); }
+    .cfgrow .meta { font-size: var(--cc-fs-xs); color: var(--cc-text-3); }
+    .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; flex-wrap: wrap; }
+    .primary { background: var(--cc-select); color: var(--cc-on-select); border-color: var(--cc-select); font-weight: 600; }
+    @media (max-width: 760px) {
+      .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+      .hours { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+      .switch { max-width: none; }
+    }
+    @media (orientation: landscape) and (max-height: 540px) {
+      .app { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); align-items: start; }
+      header, .demo-bar, .app > .notice { grid-column: 1 / -1; }
+      .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); position: sticky; top: 0; }
+      .controls { max-height: calc(100vh - 52px); overflow-y: auto; overscroll-behavior: contain; }
+      .hours { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+    }
+  `];
+
+  // ---------- lifecycle ----------
+  connectedCallback() {
+    super.connectedCallback();
+    document.addEventListener("visibilitychange", this.onVis);
+    window.addEventListener("keydown", this.onKey);
+    if (this.isDemo() && !this.source) this.init(new DemoSource());
+  }
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    document.removeEventListener("visibilitychange", this.onVis);
+    window.removeEventListener("keydown", this.onKey);
+    clearInterval(this.demoTimer);
+    this.exportAbort?.abort();
+    if (this.exp.url) { URL.revokeObjectURL(this.exp.url); this.exp = { ...this.exp, url: undefined }; }
+  }
+  private isDemo() { return new URLSearchParams(location.search).has("demo"); }
+  private onVis = () => {
+    this.visible = document.visibilityState === "visible";
+    if (this.visible && this.source) this.days = last7Days(this.source.now(), this.tz);
+  };
+
+  updated(ch: Map<string, unknown>) {
+    if (ch.has("hass") && this.hass) {
+      if (!this.source && !this.isDemo()) this.init(new HassSource(this.hass, String(this.panel?.config?.frigate_instance ?? "frigate")));
+      else if (this.source instanceof HassSource) this.source.setHass(this.hass);
+    }
+  }
+
+  private async init(src: DataSource) {
+    this.source = src;
+    try {
+      const [cfg, cams] = await Promise.all([src.loadConfig(), src.listCameras()]);
+      this.cfg = cfg; this.cams = cams;
+      this.exp = { ...this.exp, pre: cfg.export.pre, post: cfg.export.post };
+      this.selected = this.slotCams()[0]?.name ?? "";
+      this.days = last7Days(src.now(), src.tz);
+      if (!cams.length) this.loadError = "Nenašel jsem žádné kamery z integrace Frigate.";
+      this.loadSummary();
+    } catch (e) {
+      this.loadError = `Nepodařilo se načíst kamery z Frigate: ${e instanceof Error ? e.message : e}`;
+    }
+    if (src.demo) this.demoTimer = window.setInterval(() => this.demoTick(), 250);
+  }
+
+  // ---------- derived ----------
+  private slotCams(): CameraInfo[] {
+    const by = new Map(this.cams.map((c) => [c.name, c]));
+    let names = (this.cfg.slots || []).filter((n): n is string => !!n && by.has(n));
+    if (!names.length) {
+      names = this.cams.slice(0, 6).map((c) => c.name); // cams are sorted by title
+    }
+    return names.slice(0, 6).map((n) => by.get(n)!);
+  }
+  private cam(): CameraInfo | undefined { return this.cams.find((c) => c.name === this.selected); }
+  private camTitle(c?: CameraInfo) { return c ? (this.cfg.names[c.name] || c.title) : ""; }
+  private get tz() { return this.source?.tz ?? "Europe/Prague"; }
+  private hours(): HourSlot[] { const d = this.days[this.dayIdx]; return d ? hoursOfDay(d.start, this.tz) : []; }
+  private hour(): HourSlot | undefined { return this.hours()[this.hourIdx]; }
+
+  // ---------- data ----------
+  private async loadSummary() {
+    const cam = this.selected; if (!cam || !this.source) return;
+    const c = this.summaryCache.get(cam);
+    if (c && Date.now() - c.at < 60000) { this.hourSet = c.set; return; }
+    try {
+      const set = summaryToHourSet(await this.source.summary(cam));
+      this.summaryCache.set(cam, { at: Date.now(), set });
+      if (cam === this.selected) this.hourSet = set;
+    } catch { /* keep previous */ }
+  }
+
+  private async loadHour(checkCursor = true) {
+    const h = this.hour(); const cam = this.selected;
+    if (!h || !cam || !this.source) return;
+    const seq = ++this.loadSeq;
+    try {
+      const [segs, revs] = await Promise.all([
+        this.source.recordings(cam, h.start - 15, h.end + 15),
+        this.source.reviews(cam, h.start, h.end).catch(() => [] as ReviewItem[]),
+      ]);
+      if (seq !== this.loadSeq) return;
+      this.segments = segs; this.ranges = toRanges(segs); this.reviews = revs;
+      this.loadError = "";
+      if (checkCursor) this.checkCoverage();
+    } catch (e) {
+      if (seq === this.loadSeq) this.loadError = `Záznamy se nepodařilo načíst (${e instanceof Error ? e.message : e}). Zkuste to znovu.`;
+    }
+  }
+
+  private checkCoverage() {
+    if (isCovered(this.ranges, this.cursor)) { this.notice = undefined; return; }
+    const n = nearest(this.ranges, this.cursor);
+    const target = n.after ?? n.before;
+    const name = this.camTitle(this.cam());
+    this.notice = target !== null
+      ? { text: `${name} nemá v ${formatHMS(this.cursor, this.tz)} záznam, nejbližší ${formatHMS(target, this.tz)}.`, target }
+      : { text: `${name} nemá v této hodině záznam.` };
+    this.playing = false;
+  }
+
+  // ---------- navigation ----------
+  private locate(ts: number) {
+    const d = this.days.findIndex((x) => ts >= x.start && ts < x.end);
+    if (d < 0) return false;
+    const hs = hoursOfDay(this.days[d].start, this.tz);
+    const hi = Math.max(0, hs.findIndex((x) => ts >= x.start && ts < x.end));
+    const changed = d !== this.dayIdx || hi !== this.hourIdx;
+    this.dayIdx = d; this.hourIdx = hi;
+    return changed;
+  }
+
+  private async seek(ts: number, play?: boolean) {
+    if (!this.source) return;
+    ts = Math.min(Math.round(ts), Math.floor(this.source.now() - 5));
+    if (this.days.length && ts < this.days[0].start) ts = this.days[0].start;
+    this.mode = "record";
+    const changed = this.locate(ts);
+    this.cursor = ts; this.scrubTs = null;
+    if (play !== undefined) this.playing = play;
+    if (changed || !this.segments.length) await this.loadHour(false);
+    if (isCovered(this.ranges, ts)) { this.notice = undefined; if (play === undefined) this.playing = true; }
+    else this.checkCoverage();
+    this.seekTo = ts; this.seekSeq++;
+  }
+
+  private setMode(m: Mode) {
+    if (m === this.mode || !this.source) return;
+    if (m === "record") {
+      this.days = last7Days(this.source.now(), this.tz);
+      this.seek(this.cursor || this.source.now() - 60, true);
+    } else {
+      this.mode = "live"; this.notice = undefined; this.playing = false;
+    }
+  }
+
+  private selectCam(name: string) {
+    if (!name || name === this.selected) return;
+    this.selected = name;
+    this.segments = []; this.ranges = []; this.reviews = [];
+    this.loadSummary();
+    if (this.mode === "record") this.loadHour(true).then(() => { this.seekTo = this.cursor; this.seekSeq++; });
+  }
+
+  private pickDay(i: number) {
+    const d = this.days[i]; if (!d) return;
+    const hs = hoursOfDay(d.start, this.tz);
+    const cur = this.hour();
+    const avail = hs.filter((h) => hasRecordingIn(this.hourSet, h.start, h.end));
+    const pick = avail.find((h) => h.hour === cur?.hour) ?? avail[avail.length - 1] ?? hs[0];
+    const offset = cur ? Math.max(0, this.cursor - cur.start) : 0;
+    this.seek(pick.start + Math.min(offset, pick.end - pick.start - 1));
+  }
+  private pickHour(i: number) {
+    const h = this.hours()[i]; if (!h) return;
+    const cur = this.hour();
+    const offset = cur ? Math.max(0, this.cursor - cur.start) : 0;
+    this.seek(h.start + Math.min(offset, h.end - h.start - 1));
+  }
+
+  private step(sec: number) { this.seek(this.cursor + sec); }
+  private nextRange() {
+    const t = nextRangeStart(this.ranges, this.cursor);
+    if (t !== null) this.seek(t, true);
+    else { const h = this.hour(); if (h) this.findAcrossHours(h.end, 1); }
+  }
+  private prevRange() {
+    const t = prevRangeStart(this.ranges, this.cursor);
+    if (t !== null) this.seek(t, true);
+    else { const h = this.hour(); if (h) this.findAcrossHours(h.start - 1, -1); }
+  }
+  private async findAcrossHours(from: number, dir: 1 | -1) {
+    const hs = this.days.flatMap((d) => hoursOfDay(d.start, this.tz));
+    const cand = dir > 0 ? hs.filter((h) => h.start >= from) : hs.filter((h) => h.end <= from + 1).reverse();
+    const h = cand.find((x) => hasRecordingIn(this.hourSet, x.start, x.end));
+    if (!h) { this.playing = false; return; }
+    await this.seek(dir > 0 ? h.start : h.end - 1, false);
+    const t = dir > 0
+      ? (isCovered(this.ranges, h.start) ? h.start : nextRangeStart(this.ranges, h.start))
+      : prevRangeStart(this.ranges, h.end);
+    if (t !== null) this.seek(t, true);
+  }
+
+  // ---------- playback events ----------
+  private onTime = (e: CustomEvent<number>) => { if (this.scrubTs === null) this.cursor = e.detail; };
+  private onEnded = () => { const h = this.hour(); if (h) this.findAcrossHours(h.end, 1); };
+  private onNoData = (e: CustomEvent<number>) => { this.cursor = e.detail; this.checkCoverage(); };
+
+  private demoTick() {
+    if (this.mode !== "record" || !this.playing || this.notice) return;
+    const next = this.cursor + 0.25 * this.rate;
+    const h = this.hour();
+    if (h && next >= h.end) { this.onEnded(); return; }
+    if (!isCovered(this.ranges, next)) {
+      const t = nextRangeStart(this.ranges, this.cursor);
+      if (t !== null && h && t < h.end) { this.cursor = t; return; }
+      this.onEnded(); return;
+    }
+    this.cursor = next;
+  }
+
+  // ---------- keyboard ----------
+  private onKey = (e: KeyboardEvent) => {
+    const path = e.composedPath() as HTMLElement[];
+    if (!path.includes(this)) return;
+    if (path.some((el) => el.tagName === "INPUT" || el.tagName === "SELECT" || el.tagName === "TEXTAREA")) return;
+    if (this.configOpen || this.exportOpen) return;
+    const k = e.key;
+    if (k === " " && this.mode === "record") { if (!this.notice) this.playing = !this.playing; e.preventDefault(); }
+    else if ((k === "ArrowLeft" || k === "ArrowRight") && this.mode === "record" && !path.some((el) => el.getAttribute?.("role") === "slider")) {
+      this.step((k === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 10 : 1)); e.preventDefault();
+    }
+    else if (k === "PageUp") this.prevRange();
+    else if (k === "PageDown") this.nextRange();
+    else if (k === "Escape" && this.maximized) this.maximized = false;
+    else if (k === "f" || k === "F") this.maximized = !this.maximized;
+    else if (k === "l" || k === "L") this.setMode("live");
+    else if (k === "r" || k === "R") this.setMode("record");
+    else if (/^[1-6]$/.test(k)) { const c = this.slotCams()[+k - 1]; if (c) this.selectCam(c.name); }
+  };
+
+  // ---------- PTZ ----------
+  private async ptzStart(dir: PtzDir, e: PointerEvent) {
+    const c = this.cam(); if (!c || !this.source) return;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    this.ptzActive = dir; this.ptzError = "";
+    try { await this.source.ptzMove(c, dir); } catch { this.ptzError = "Kamera nepřijala příkaz."; }
+  }
+  private ptzEnd = async () => {
+    const c = this.cam(); if (!c || !this.source || !this.ptzActive) return;
+    this.ptzActive = null;
+    await new Promise((r) => setTimeout(r, 150)); // a short tap still makes a small step
+    try { await this.source.ptzStop(c); } catch { this.ptzError = "Kamera nepřijala příkaz zastavit."; }
+  };
+
+  // ---------- export ----------
+  private async openExport() {
+    if (this.mode !== "record") return;
+    this.exportOpen = true;
+    // Freeze the marked time: playback pauses while the export dialog is open.
+    this.playing = false;
+    this.exp = { phase: "edit", pre: this.cfg.export.pre, post: this.cfg.export.post, marked: Math.round(this.scrubTs ?? this.cursor), got: 0, total: null };
+    await this.updateComplete;
+    this.renderRoot.querySelector<HTMLDialogElement>("#export")?.showModal();
+    this.planExport();
+  }
+  private planExport = async () => {
+    const c = this.cam(); if (!c || !this.source) return;
+    const m = this.exp.marked;
+    const s = m - this.exp.pre, e = m + this.exp.post;
+    this.exp = { ...this.exp, phase: "checking", error: undefined };
+    try {
+      const segs = await this.source.recordings(c.name, s - 15, e + 15);
+      const plan = planExport(m, this.exp.pre, this.exp.post, toRanges(segs), this.source.now());
+      this.exp = { ...this.exp, phase: "edit", plan };
+    } catch (err) {
+      this.exp = { ...this.exp, phase: "error", error: `Nelze ověřit dostupnost záznamu (${err instanceof Error ? err.message : err}). Server může být nedostupný.` };
+    }
+  };
+  private adjExport(which: "pre" | "post", d: number) {
+    const v = Math.max(0, Math.min(3600, this.exp[which] + d));
+    this.exp = { ...this.exp, [which]: v };
+    this.planExport();
+  }
+  private runExport = async () => {
+    const c = this.cam(); const p = this.exp.plan;
+    if (!c || !p?.ok || !this.source) return;
+    this.exportAbort = new AbortController();
+    const name = this.fileName(c, p.start);
+    this.exp = { ...this.exp, phase: "running", got: 0, total: null };
+    try {
+      const blob = await this.source.exportClip(c.name, p.start, p.end, (got, total) => { this.exp = { ...this.exp, got, total }; }, this.exportAbort.signal);
+      if (this.exp.url) URL.revokeObjectURL(this.exp.url);
+      const url = URL.createObjectURL(blob);
+      this.exp = { ...this.exp, phase: "done", got: blob.size, file: name, url };
+      this.download();
+    } catch (err) {
+      const aborted = (err as Error)?.name === "AbortError";
+      this.exp = { ...this.exp, phase: "error", error: aborted ? "Export zrušen." : `Export selhal (${err instanceof Error ? err.message : err}). Zkuste to znovu.` };
+    }
+  };
+  private download = () => {
+    if (!this.exp.url || !this.exp.file) return;
+    const a = document.createElement("a");
+    a.href = this.exp.url; a.download = this.exp.file; a.rel = "noopener";
+    document.body.appendChild(a); a.click(); a.remove();
+  };
+  private fileName(c: CameraInfo, start: number) {
+    const base = this.camTitle(c).normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || c.name;
+    return `${base}_${fileStamp(start, this.tz)}${this.source?.demo ? "_DEMO.txt" : ".mp4"}`;
+  }
+  private closeExport = () => {
+    if (this.exp.phase === "running") this.exportAbort?.abort();
+    this.renderRoot.querySelector<HTMLDialogElement>("#export")?.close();
+    this.exportOpen = false;
+    const url = this.exp.url;
+    if (url) setTimeout(() => URL.revokeObjectURL(url), 60000);
+  };
+
+  // ---------- config ----------
+  private openConfig = async () => {
+    this.draft = { ...this.cfg, slots: this.slotCams().map((c) => c.name), names: { ...this.cfg.names } };
+    this.configOpen = true;
+    await this.updateComplete;
+    this.renderRoot.querySelector<HTMLDialogElement>("#config")?.showModal();
+  };
+  private saveConfig = async () => {
+    if (!this.draft || !this.source) return;
+    try {
+      const slots = this.draft.slots.filter((s, i, a) => s && a.indexOf(s) === i);
+      const names = Object.fromEntries(Object.entries(this.draft.names).filter(([, v]) => v.trim()).map(([k, v]) => [k, v.trim()]));
+      this.cfg = { ...(await this.source.saveConfig({ ...this.draft, slots, names })), is_admin: this.cfg.is_admin };
+      this.closeConfig();
+      if (!this.slotCams().some((c) => c.name === this.selected)) this.selectCam(this.slotCams()[0]?.name ?? "");
+    } catch (e) { this.loadError = `Konfiguraci se nepodařilo uložit (${e instanceof Error ? e.message : e}).`; }
+  };
+  private closeConfig = () => { this.renderRoot.querySelector<HTMLDialogElement>("#config")?.close(); this.configOpen = false; };
+
+  // ---------- render ----------
+  render() {
+    if (!this.source) return html`<div class="app"><header><h1>Kamery</h1></header><p>Načítám…</p></div>`;
+    const cams = this.slotCams();
+    const rec = this.mode === "record";
+    const c = this.cam();
+    return html`<div class="app">
+      <header>
+        ${this.narrow ? html`<button aria-label="Menu" @click=${() => this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true }))}>☰</button>` : nothing}
+        ${this.maximized ? html`<button @click=${() => (this.maximized = false)}>← Zpět</button>` : nothing}
+        <h1>${this.maximized ? this.camTitle(c) : "Kamery"}</h1>
+        <button aria-label="Nastavení kamer" @click=${this.openConfig}>⚙ Kamery</button>
+      </header>
+      ${this.source.demo ? html`<div class="demo-bar" role="note">DEMO: ukázková data, nejde o skutečné kamery.</div>` : nothing}
+      ${this.loadError ? html`<div class="notice err" role="alert">${this.loadError}</div>` : nothing}
+      <div class="grid ${this.maximized ? "max" : ""}">
+        ${cams.map((cam) => {
+          const sel = cam.name === this.selected;
+          const pb = rec && sel;
+          return html`<cc-tile .cam=${cam} .source=${this.source} .label=${this.camTitle(cam)}
+            ?selected=${sel} ?maximized=${sel && this.maximized} ?playback=${pb} ?active=${this.visible}
+            .playbackLabel=${formatHMS(this.scrubTs ?? this.cursor, this.tz)} ?noRecording=${pb && !!this.notice}
+            @tile-select=${() => this.selectCam(cam.name)}
+            @tile-maximize=${() => { this.selectCam(cam.name); this.maximized = !this.maximized; }}>
+            ${pb && !this.source!.demo ? html`<cc-playback .source=${this.source} .cam=${cam.name}
+                .windowStart=${this.hour()?.start ?? 0} .windowEnd=${this.hour()?.end ?? 0}
+                .segments=${this.segments} .seekTo=${this.seekTo} .seekSeq=${this.seekSeq}
+                ?playing=${this.playing && !this.notice && this.visible} .rate=${this.rate}
+                @time=${this.onTime} @ended=${this.onEnded} @nodata=${this.onNoData}></cc-playback>` : nothing}
+          </cc-tile>`;
+        })}
+      </div>
+      <div class="controls">
+        <div class="switch" role="radiogroup" aria-label="Režim">
+          <button class="live" role="radio" aria-checked=${!rec} @click=${() => this.setMode("live")}>● ŽIVĚ</button>
+          <button class="rec" role="radio" aria-checked=${rec} @click=${() => this.setMode("record")}>▶ ZÁZNAM</button>
+        </div>
+        ${!rec && c?.ptz ? this.renderPtz(c) : nothing}
+        ${this.renderTimeline(rec, c)}
+        ${this.renderHours(rec)}
+        ${this.renderDays(rec)}
+      </div>
+      ${this.exportOpen ? this.renderExport(c) : nothing}
+      ${this.configOpen ? this.renderConfig() : nothing}
+    </div>`;
+  }
+
+  private renderPtz(c: CameraInfo) {
+    const b = (dir: PtzDir, area: string, label: string, icon: string) => html`<button style="grid-area:${area}" class=${this.ptzActive === dir ? "on" : ""}
+      aria-label=${`${label}, podržte`}
+      @pointerdown=${(e: PointerEvent) => this.ptzStart(dir, e)} @pointerup=${this.ptzEnd} @pointercancel=${this.ptzEnd} @lostpointercapture=${this.ptzEnd}
+      @contextmenu=${(e: Event) => e.preventDefault()}>${icon}</button>`;
+    return html`<div class="section" aria-label="Otáčení kamery">
+      <div class="ptz">
+        ${b("up", "1 / 2", "Otočit nahoru", "▲")}${b("left", "2 / 1", "Otočit vlevo", "◀")}
+        <span class="c" aria-hidden="true">✛</span>
+        ${b("right", "2 / 3", "Otočit vpravo", "▶")}${b("down", "3 / 2", "Otočit dolů", "▼")}
+      </div>
+      <div class="hint">Podržte pro otáčení: ${this.camTitle(c)}</div>
+      ${this.ptzError ? html`<div class="err" role="status">${this.ptzError}</div>` : nothing}
+    </div>`;
+  }
+
+  private renderTimeline(rec: boolean, c?: CameraInfo) {
+    const h = this.hour();
+    const shown = this.scrubTs ?? this.cursor;
+    const d = this.days[this.dayIdx];
+    const detectSwitch = c && this.hass ? this.hass.states[`switch.${c.entityId.slice(7)}_detect`] : undefined;
+    const detectionOff = rec && !this.reviews.length && detectSwitch?.state === "off";
+    return html`<div class="section ${rec ? "" : "off"}" aria-disabled=${rec ? "false" : "true"}>
+      <div class="head">
+        <span class="cam" translate="no">${this.camTitle(c)}${rec && d ? ` · ${d.label}${d.isToday ? " dnes" : ""}` : rec ? "" : " · živý obraz"}</span>
+        ${rec ? (this.timeInput
+          ? html`<input aria-label="Čas HH:MM:SS" inputmode="numeric" placeholder="14:32:15" size="8"
+              @keydown=${(e: KeyboardEvent) => { if (e.key === "Enter") this.submitTime((e.target as HTMLInputElement).value); if (e.key === "Escape") this.timeInput = false; }}
+              @blur=${() => (this.timeInput = false)} />`
+          : html`<button class="time" aria-label=${`Čas ${formatHMS(shown, this.tz)}, zadat jiný`} @click=${this.openTimeInput}>${formatHMS(shown, this.tz)}</button>`)
+          : html`<span class="time" style="color:var(--cc-disabled)">--:--:--</span>`}
+        <button class="exportbtn" ?disabled=${!rec} @click=${this.openExport}>⇩ Export</button>
+      </div>
+      ${this.timeError ? html`<div class="err" role="alert">${this.timeError}</div>` : nothing}
+      ${rec && this.notice ? html`<div class="notice" role="status">⚠ ${this.notice.text}
+        ${this.notice.target !== undefined ? html`<button @click=${() => this.seek(this.notice!.target!, true)}>Přejít</button>` : nothing}</div>` : nothing}
+      <cc-timeline .start=${h?.start ?? 0} .end=${h?.end ?? 3600} .segments=${rec ? this.segments : []} .ranges=${rec ? this.ranges : []}
+        .reviews=${rec ? this.reviews : []} .cursor=${this.cursor} ?disabled=${!rec} ?detectionOff=${detectionOff} .tz=${this.tz}
+        @scrub=${(e: CustomEvent<number>) => { if (rec) this.scrubTs = e.detail; }}
+        @seek=${(e: CustomEvent<number>) => this.seek(e.detail)}></cc-timeline>
+      <div class="steps">
+        <button ?disabled=${!rec} aria-label="Předchozí úsek" @click=${() => this.prevRange()}>|◀</button>
+        <button ?disabled=${!rec} aria-label="Zpět o 10 sekund" @click=${() => this.step(-10)}>−10</button>
+        <button ?disabled=${!rec} aria-label="Zpět o 1 sekundu" @click=${() => this.step(-1)}>−1</button>
+        <button class="play" ?disabled=${!rec} aria-label=${this.playing ? "Pauza" : "Přehrát"} @click=${() => { if (!this.notice) this.playing = !this.playing; }}>${this.playing && rec ? "❚❚" : "▶"}</button>
+        <button ?disabled=${!rec} aria-label="Vpřed o 1 sekundu" @click=${() => this.step(1)}>+1</button>
+        <button ?disabled=${!rec} aria-label="Vpřed o 10 sekund" @click=${() => this.step(10)}>+10</button>
+        <button ?disabled=${!rec} aria-label="Další úsek" @click=${() => this.nextRange()}>▶|</button>
+      </div>
+      <div class="rates" role="radiogroup" aria-label="Rychlost přehrávání">
+        ${RATES.map((r) => html`<button role="radio" ?disabled=${!rec} aria-checked=${this.rate === r ? "true" : "false"} @click=${() => (this.rate = r)}>${String(r).replace(".", ",")}×</button>`)}
+      </div>
+    </div>`;
+  }
+
+  private openTimeInput = async () => {
+    this.timeInput = true; this.timeError = "";
+    await this.updateComplete;
+    this.renderRoot.querySelector<HTMLInputElement>(".head input")?.focus();
+  };
+
+  private submitTime(v: string) {
+    const d = this.days[this.dayIdx]; if (!d) return;
+    const ts = parseTimeOfDay(v, d.start, this.tz);
+    if (ts === null) { this.timeError = `Čas „${v}“ neexistuje, zadejte 00:00:00 až 23:59:59.`; return; }
+    this.timeInput = false; this.timeError = "";
+    this.seek(ts, true);
+  }
+
+  private renderHours(rec: boolean) {
+    const now = this.source!.now();
+    return html`<div class="section ${rec ? "" : "off"}"><div class="hours" role="radiogroup" aria-label="Hodina">
+      ${this.hours().map((h, i) => {
+        const avail = h.start < now && hasRecordingIn(this.hourSet, h.start, h.end);
+        const sel = rec && i === this.hourIdx;
+        return html`<button class="cell ${avail ? "avail" : "empty"}" role="radio" aria-checked=${sel ? "true" : "false"}
+          aria-label=${`${h.label} hodin${h.repeat ? " (podruhé)" : ""}${avail ? "" : ", bez záznamu"}`}
+          ?disabled=${!avail && !sel} @click=${() => this.pickHour(i)}>${h.label}${h.repeat ? "′" : ""}</button>`;
+      })}
+    </div></div>`;
+  }
+
+  private renderDays(rec: boolean) {
+    return html`<div class="section ${rec ? "" : "off"}"><div class="days" role="radiogroup" aria-label="Den">
+      ${this.days.map((d, i) => {
+        const avail = hasRecordingIn(this.hourSet, d.start, d.end);
+        const sel = rec && i === this.dayIdx;
+        const z = zonedParts(d.start + 43200, this.tz);
+        return html`<button class="cell ${avail ? "avail" : "empty"}" role="radio" aria-checked=${sel ? "true" : "false"}
+          aria-label=${`${d.label} ${z.day}. ${z.month}.${d.isToday ? ", dnes" : ""}${avail ? "" : ", bez záznamu"}`}
+          ?disabled=${!avail && !sel} @click=${() => this.pickDay(i)}>${d.label}<small>${d.isToday ? "dnes" : ""}</small></button>`;
+      })}
+    </div></div>`;
+  }
+
+  private renderExport(c?: CameraInfo) {
+    const e = this.exp; const p = e.plan;
+    const fmtDur = (s: number) => `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
+    const mb = (b: number) => `${(b / 1048576).toFixed(1).replace(".", ",")} MB`;
+    const busy = e.phase === "running";
+    // "pre" grows when moving the start earlier; "post" grows when moving the end later.
+    const adj = (w: "pre" | "post") => html`<div class="adj">
+      <button ?disabled=${busy} @click=${() => this.adjExport(w, w === "pre" ? 60 : -60)}>−1 min</button>
+      <button ?disabled=${busy} @click=${() => this.adjExport(w, w === "pre" ? 10 : -10)}>−10 s</button>
+      <button ?disabled=${busy} @click=${() => this.adjExport(w, w === "pre" ? -10 : 10)}>+10 s</button>
+      <button ?disabled=${busy} @click=${() => this.adjExport(w, w === "pre" ? -60 : 60)}>+1 min</button></div>`;
+    const reason: Record<string, string> = { no_recording: "V tomto rozsahu není žádný záznam.", too_long: "Export může mít nejvýš 60 minut.", empty: "Rozsah je prázdný." };
+    return html`<dialog id="export" @cancel=${(ev: Event) => { ev.preventDefault(); this.closeExport(); }}>
+      <h2>Export záznamu: ${this.camTitle(c)}</h2>
+      <div class="field"><span>Začátek</span><span class="num">${formatHMS(e.marked - e.pre, this.tz)} (−${fmtDur(e.pre)})</span></div>${adj("pre")}
+      <div class="field"><span>Konec</span><span class="num">${formatHMS(p?.end ?? e.marked + e.post, this.tz)} (+${fmtDur(p ? p.end - e.marked : e.post)}${p && p.end < e.marked + e.post ? ", omezeno na aktuální čas" : ""})</span></div>${adj("post")}
+      <p class="num">Označený čas ${formatHMS(e.marked, this.tz)}. ${p ? `Délka ${fmtDur(p.total)}${p.covered < p.total - 5 ? `, záznam pokrývá ${fmtDur(p.covered)} (mezery budou ve videu vynechány)` : ""}.` : ""}</p>
+      ${p && !p.ok && e.phase === "edit" ? html`<p class="err" role="alert">⚠ ${reason[p.reason ?? ""] ?? "Export nejde připravit."}</p>` : nothing}
+      ${busy ? html`<progress max=${e.total ?? 1} value=${e.total ? e.got : 0} aria-label="Průběh exportu"></progress>
+        <p role="status" class="num">Stahuji… ${mb(e.got)}${e.total ? ` z ${mb(e.total)}` : ""}</p>` : nothing}
+      ${e.phase === "checking" ? html`<p role="status">Ověřuji dostupnost záznamu…</p>` : nothing}
+      ${e.phase === "done" ? html`<p role="status">✓ Hotovo, ${mb(e.got)}: <span translate="no">${e.file}</span></p>` : nothing}
+      ${e.phase === "error" ? html`<p class="err" role="alert">⚠ ${e.error}</p>` : nothing}
+      <div class="actions">
+        <button @click=${this.closeExport}>${busy ? "Zrušit" : "Zavřít"}</button>
+        ${e.phase === "done" ? html`<button class="primary" @click=${this.download}>⇩ Stáhnout znovu</button>`
+          : e.phase === "error" ? html`<button class="primary" @click=${this.planExport}>Zkusit znovu</button>`
+          : html`<button class="primary" ?disabled=${!p?.ok || e.phase !== "edit"} @click=${this.runExport}>Exportovat MP4</button>`}
+      </div>
+    </dialog>`;
+  }
+
+  private renderConfig() {
+    const d = this.draft!; const admin = !!this.cfg.is_admin;
+    return html`<dialog id="config" @cancel=${(ev: Event) => { ev.preventDefault(); this.closeConfig(); }}>
+      <h2>Kamery v panelu</h2>
+      ${admin ? nothing : html`<p class="err">Změny může ukládat jen správce Home Assistantu.</p>`}
+      ${[0, 1, 2, 3, 4, 5].map((i) => html`<div class="field"><label for="slot${i}">Pozice ${i + 1}</label>
+        <select id="slot${i}" ?disabled=${!admin} @change=${(e: Event) => { const s = [...this.draft!.slots]; s[i] = (e.target as HTMLSelectElement).value || null; this.draft = { ...this.draft!, slots: s }; }}>
+          <option value="">—</option>
+          ${this.cams.map((c) => html`<option value=${c.name} ?selected=${d.slots[i] === c.name}>${d.names[c.name] || c.title} (${c.name})</option>`)}
+        </select></div>`)}
+      <h2 style="margin-top:12px">Názvy a stav</h2>
+      ${this.cams.map((c) => html`<div class="cfgrow">
+        <input aria-label=${`Zobrazovaný název pro ${c.name}`} maxlength="40" ?disabled=${!admin} .value=${d.names[c.name] ?? ""} placeholder=${c.title}
+          @input=${(e: Event) => { this.draft = { ...this.draft!, names: { ...this.draft!.names, [c.name]: (e.target as HTMLInputElement).value } }; }} />
+        <span class="meta" translate="no">${c.name} · ${c.online ? "● online" : "⚠ offline"} · ${c.hasSub ? "náhledový stream" : "jen hlavní stream"} · ${c.ptz ? "PTZ" : "bez PTZ"}</span>
+      </div>`)}
+      <div class="actions"><button @click=${this.closeConfig}>Zrušit</button>
+        <button class="primary" ?disabled=${!admin} @click=${this.saveConfig}>Uložit</button></div>
+    </dialog>`;
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "domain": "frigate_cctv",
+  "name": "Frigate CCTV Control Center",
+  "after_dependencies": ["frigate"],
+  "codeowners": ["@jobik2837-ui"],
+  "config_flow": true,
+  "dependencies": ["http", "frontend", "panel_custom", "websocket_api"],
+  "documentation": "https://github.com/jobik2837-ui/frigate-cctv-control-center",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/jobik2837-ui/frigate-cctv-control-center/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

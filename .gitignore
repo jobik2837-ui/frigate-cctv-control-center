@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.env
+*.local.*
+.claude/settings.local.json
+*.log
+__pycache__/
+*.pyc
+.venv/
+coverage/
+test-results/
+playwright-report/
+# third-party skill without a licence file: kept locally, not redistributed
+.claude/skills/web-design-guidelines/

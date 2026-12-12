@@ -1,0 +1,14 @@
+# Changelog
+
+## 0.1.0 – 2026-12-12
+
+První verze.
+
+- Integrace `frigate_cctv`: panel CCTV v bočním menu HA, trvalá konfigurace v `.storage`, WS API `frigate_cctv/config/get|set` (ukládání jen pro admina, validace).
+- Mřížka 6 kamer (desktop 3×2, telefon 2×3, telefon na šířku video vlevo / ovládání vpravo), výběr, maximalizace.
+- Živý obraz přes go2rtc MSE (náhledový stream v mřížce, hlavní po maximalizaci), automatické obnovení spojení, pauza při skrytí stránky, záložní snímky.
+- ŽIVĚ / ZÁZNAM, časová osa hodiny (záznam, mezery, pohyb, osoby, auta), 24 hodin, 7 dní (české zkratky), správně přes přechod letního času.
+- Přehrávání HLS (hls.js), ±1 s, ±10 s, úseky, rychlosti 0,5–4×, přímé zadání času, zachování času při přepnutí kamery s upozorněním a nabídkou nejbližšího záznamu.
+- Export MP4 bez překódování (−2/+5 min, upravitelné, max. 60 min), ověření pokrytí, průběh, stažení.
+- PTZ (podržení = pohyb) pro kamery s ONVIF ve Frigate.
+- Demo režim (`?demo`) se zřetelně označenými fiktivními kamerami.
