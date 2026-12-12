@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1 – 2026-12-12
+
+- Přehrávání exportu přímo v kartě: ▶/❚❚, posuvník, čas, rychlost klepnutím 1× → 2× → 4× → 8× → 16× → 1×.
+- Panel vyplňuje celou výšku obrazovky (bez bílého pruhu dole).
+
 ## 0.3.0 – 2026-12-12
 
 - Exporty mají vlastní záložku (Kamery | Exporty) s kartami: náhled z videa (ffmpeg na serveru, složka `.nahledy`), kamera, datum, čas, délka, velikost, Stáhnout, Smazat.

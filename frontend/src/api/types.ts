@@ -43,7 +43,7 @@ export interface DataSource {
   /** data: URL of a preview JPEG, or null. */
   exportThumb(id: string): Promise<string | null>;
   /** Short-lived signed download URL of a finished export. */
-  exportFileUrl(file: string): Promise<string>;
+  exportFileUrl(file: string, expires?: number): Promise<string>;
   ptzMove(cam: CameraInfo, dir: PtzDir): Promise<void>;
   ptzStop(cam: CameraInfo): Promise<void>;
   loadConfig(): Promise<PanelConfig>;

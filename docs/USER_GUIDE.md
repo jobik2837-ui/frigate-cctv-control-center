@@ -33,7 +33,7 @@ Při přepnutí na jinou kameru zůstává stejný čas. Když tam záznam není
 
 V režimu ZÁZNAM nastavte čas a klepněte **⇩ Export**. Výchozí úsek je 2 minuty před a 5 minut po označeném čase, tlačítky ho změníte (max. 60 min). Panel ověří, že v úseku je záznam, a **Exportovat do složky** zařadí export do fronty na serveru. Hotový soubor (MP4 bez překódování, název `Kamera_RRRR-MM-DD_HH-MM-SS.mp4`) se uloží do složky `cctv_exporty` (Média → Místní média) a nikdy se nemaže automaticky.
 
-Všechny exporty najdete v záložce **Exporty** v hlavičce (karty s náhledem). **⇩ Stáhnout**: v aplikaci Home Assistant se soubor otevře v prohlížeči telefonu a odtud se stáhne; v prohlížeči na PC se stáhne rovnou. **Smazat** může jen správce.
+Všechny exporty najdete v záložce **Exporty** v hlavičce (karty s náhledem). Klepnutím na ▶ v náhledu se export přehraje přímo v kartě; tlačítko rychlosti každým klepnutím zdvojnásobí rychlost (1× → 2× → 4× → 8× → 16× → 1×). **⇩ Stáhnout**: v aplikaci Home Assistant se soubor otevře v prohlížeči telefonu a odtud se stáhne; v prohlížeči na PC se stáhne rovnou. **Smazat** může jen správce.
 
 ## Klávesy (PC)
 

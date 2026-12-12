@@ -35,6 +35,11 @@ const EV = svg`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><
 const ICON_EV_PREV = svg`<svg viewBox="0 0 34 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6 2 12l6 6"/><g transform="translate(10 0)">${EV}</g></svg>`;
 const ICON_EV_NEXT = svg`<svg viewBox="0 0 34 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(0 0)">${EV}</g><path d="M26 6l6 6-6 6"/></svg>`;
 
+const ICON_PLAY = svg`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z" fill="currentColor"/></svg>`;
+const ICON_PAUSE = svg`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor"/></svg>`;
+
+interface Viewer { id: string; url: string; rate: number; paused: boolean; t: number; d: number; err?: boolean }
+
 const RATES = [0.5, 1, 2, 4];
 
 @customElement("frigate-cctv-panel")
@@ -86,7 +91,7 @@ export class FrigateCctvPanel extends LitElement {
   private loadSeq = 0;
 
   static styles = [tokens, css`
-    :host { display: block; min-height: 100%; background: var(--cc-bg); overflow-x: clip; }
+    :host { display: block; min-height: 100vh; min-height: 100dvh; background: var(--cc-bg); overflow-x: clip; }
     .app { display: grid; grid-template-columns: minmax(0, 1fr); padding: 0 max(8px, var(--cc-safe-r)) calc(8px + var(--cc-safe-b)) max(8px, var(--cc-safe-l)); gap: 8px; max-width: 1600px; margin: 0 auto; }
     header { display: flex; align-items: center; gap: 8px; min-height: 44px; padding-top: var(--cc-safe-t); }
     header h1 { font-size: var(--cc-fs-l); font-weight: 600; margin: 0; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -156,6 +161,18 @@ export class FrigateCctvPanel extends LitElement {
     .card .meta { display: grid; gap: 2px; padding: 8px 10px 4px; min-width: 0; }
     .card .meta b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .card .meta span { color: var(--cc-text-2); font-size: var(--cc-fs-s); }
+    .card .playbig { position: absolute; inset: 0; margin: auto; width: 64px; height: 64px; border-radius: 50%; background: rgba(0,0,0,.55); border: 0; color: var(--cc-text); display: grid; place-items: center; }
+    .card .playbig svg { width: 30px; height: 30px; }
+    .card .viewer { display: block; background: #000; }
+    .card .viewer video { width: 100%; aspect-ratio: 16 / 9; display: block; background: #000; }
+    .vbar { display: flex; align-items: center; gap: 6px; padding: 6px; background: var(--cc-surface-2); }
+    .vbar button { min-width: 44px; min-height: 40px; padding: 0 8px; display: grid; place-items: center; }
+    .vbar button svg { width: 20px; height: 20px; }
+    .vbar .rate { min-width: 52px; font-weight: 600; color: var(--cc-rec); }
+    .vprog { flex: 1; height: 28px; display: flex; align-items: center; cursor: pointer; touch-action: none; background: linear-gradient(var(--cc-line), var(--cc-line)) center / 100% 4px no-repeat; }
+    .vprog i { display: block; height: 4px; background: var(--cc-select); }
+    .verr { margin: 0; padding: 6px 8px; font-size: var(--cc-fs-s); }
+    .vt { font-size: var(--cc-fs-xs); color: var(--cc-text-2); min-width: 36px; }
     .card .acts { display: flex; gap: 6px; padding: 6px 10px 10px; }
     .card .acts .primary { flex: 1; }
     .empty { color: var(--cc-text-2); }
@@ -530,6 +547,32 @@ export class FrigateCctvPanel extends LitElement {
     this.pollJobs();
   };
   private thumbs = new Map<string, string | null>();
+  @state() private viewer?: Viewer;
+  private async playJob(j: ExportJob) {
+    if (!this.source) return;
+    if (this.viewer?.id === j.id) { this.togglePlay(); return; }
+    try {
+      const url = await this.source.exportFileUrl(j.file, 3 * 3600);
+      this.viewer = { id: j.id, url, rate: 1, paused: false, t: 0, d: j.end - j.start };
+    } catch (err) { this.loadError = `Video se nepodařilo otevřít (${err instanceof Error ? err.message : err}).`; }
+  }
+  private viewerVideo() { return this.renderRoot.querySelector<HTMLVideoElement>(".card video"); }
+  private togglePlay() {
+    const v = this.viewerVideo(); if (!v || !this.viewer) return;
+    if (v.paused) v.play().catch(() => {}); else v.pause();
+  }
+  /** Each tap doubles the speed: 1× → 2× → 4× → 8× → 16× → back to 1×. */
+  private cycleRate() {
+    if (!this.viewer) return;
+    const rate = this.viewer.rate >= 16 ? 1 : this.viewer.rate * 2;
+    this.viewer = { ...this.viewer, rate };
+    const v = this.viewerVideo(); if (v) v.playbackRate = rate;
+  }
+  private seekViewer(e: PointerEvent) {
+    const v = this.viewerVideo(); if (!v || !v.duration) return;
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    v.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * v.duration;
+  }
   private loadThumb(j: ExportJob) {
     if (j.status !== "done" || this.thumbs.has(j.id) || !this.source) return;
     this.thumbs.set(j.id, null);
@@ -574,7 +617,7 @@ export class FrigateCctvPanel extends LitElement {
         ${this.narrow ? html`<button aria-label="Menu" @click=${() => this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true }))}>☰</button>` : nothing}
         ${this.maximized ? html`<button @click=${() => (this.maximized = false)}>← Zpět</button>` : nothing}
         ${this.maximized ? html`<h1>${this.camTitle(c)}</h1>` : html`<div class="tabs" role="tablist" aria-label="Zobrazení">
-          <button role="tab" aria-selected=${!this.exportsOpen ? "true" : "false"} @click=${() => { this.exportsOpen = false; }}>Kamery</button>
+          <button role="tab" aria-selected=${!this.exportsOpen ? "true" : "false"} @click=${() => { this.exportsOpen = false; this.viewer = undefined; }}>Kamery</button>
           <button role="tab" aria-selected=${this.exportsOpen ? "true" : "false"} @click=${this.openExports}>Exporty${this.jobs.some((j) => j.status === "queued" || j.status === "running") ? " ◌" : ""}</button>
         </div>`}
         <span class="spacer"></span>
@@ -755,6 +798,28 @@ export class FrigateCctvPanel extends LitElement {
     }
   }
 
+  private renderViewer(vw: Viewer, dur: (x: number) => string) {
+    const pct = vw.d ? Math.min(100, (vw.t / vw.d) * 100) : 0;
+    return html`<div class="viewer">
+      <video autoplay playsinline poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" src=${vw.url}
+        @loadedmetadata=${(e: Event) => { const v = e.target as HTMLVideoElement; v.playbackRate = vw.rate; this.viewer = { ...vw, d: v.duration || vw.d }; }}
+        @timeupdate=${(e: Event) => { const v = e.target as HTMLVideoElement; if (this.viewer) this.viewer = { ...this.viewer, t: v.currentTime }; }}
+        @play=${() => { if (this.viewer) this.viewer = { ...this.viewer, paused: false }; }}
+        @pause=${() => { if (this.viewer) this.viewer = { ...this.viewer, paused: true }; }}
+        @error=${() => { if (this.viewer) this.viewer = { ...this.viewer, err: true }; }}
+        @click=${() => this.togglePlay()}></video>
+      ${vw.err ? html`<p class="err verr">⚠ Video nejde v tomto zařízení přehrát. Stáhněte ho tlačítkem ⇩ Stáhnout.</p>` : nothing}
+      <div class="vbar">
+        <button aria-label=${vw.paused ? "Přehrát" : "Pauza"} @click=${() => this.togglePlay()}>${vw.paused ? ICON_PLAY : ICON_PAUSE}</button>
+        <div class="vprog" role="slider" aria-label="Pozice videa" aria-valuemin="0" aria-valuemax=${Math.round(vw.d)} aria-valuenow=${Math.round(vw.t)}
+          @pointerdown=${(e: PointerEvent) => { e.stopPropagation(); this.seekViewer(e); }}><i style="width:${pct}%"></i></div>
+        <span class="num vt">${dur(vw.t)}</span>
+        <button class="rate num" aria-label="Rychlost, klepnutím zrychlit" @click=${() => this.cycleRate()}>${vw.rate}×</button>
+        <button aria-label="Zavřít přehrávání" @click=${() => { this.viewer = undefined; }}>✕</button>
+      </div>
+    </div>`;
+  }
+
   private renderExports() {
     const mb = (b: number) => `${(b / 1048576).toFixed(1).replace(".", ",")} MB`;
     const dur = (x: number) => `${Math.floor(x / 60)}:${String(Math.round(x % 60)).padStart(2, "0")}`;
@@ -765,8 +830,9 @@ export class FrigateCctvPanel extends LitElement {
         this.loadThumb(j);
         const th = this.thumbs.get(j.id);
         return html`<article class="card">
-          <div class="thumb">${th ? html`<img alt="" src=${th} />` : html`<span>${j.status === "done" ? "" : j.status === "error" ? "⚠" : "◌"}</span>`}
-            <span class="dur num">${dur(j.end - j.start)}</span></div>
+          ${this.viewer?.id === j.id ? this.renderViewer(this.viewer, dur) : html`<div class="thumb">${th ? html`<img alt="" src=${th} />` : html`<span>${j.status === "done" ? "" : j.status === "error" ? "⚠" : "◌"}</span>`}
+            ${j.status === "done" ? html`<button class="playbig" aria-label=${`Přehrát ${j.file}`} @click=${() => this.playJob(j)}>${ICON_PLAY}</button>` : nothing}
+            <span class="dur num">${dur(j.end - j.start)}</span></div>`}
           <div class="meta">
             <b translate="no">${j.title || j.camera}</b>
             <span class="num">${day(j.start)} · ${formatHMS(j.start, this.tz)}–${formatHMS(j.end, this.tz)}</span>

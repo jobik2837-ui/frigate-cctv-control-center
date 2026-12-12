@@ -102,8 +102,8 @@ export class HassSource implements DataSource {
     return r.jpeg ? `data:image/jpeg;base64,${r.jpeg}` : null;
   }
   async exportDelete(id: string): Promise<void> { await this.hass.callWS({ type: "frigate_cctv/export/delete", export_id: id }); }
-  async exportFileUrl(file: string): Promise<string> {
-    const r = await this.hass.callWS<{ path: string }>({ type: "auth/sign_path", path: `/api/frigate_cctv/file/${encodeURIComponent(file)}`, expires: 300 });
+  async exportFileUrl(file: string, expires = 300): Promise<string> {
+    const r = await this.hass.callWS<{ path: string }>({ type: "auth/sign_path", path: `/api/frigate_cctv/file/${encodeURIComponent(file)}`, expires });
     return this.base() + r.path;
   }
 
