@@ -98,8 +98,9 @@ export class CcTimeline extends LitElement {
     for (let t = Math.ceil(this.start / 300) * 300; t <= this.end; t += 300) {
       const x = Math.round(this.x(t, w)) + 0.5;
       g.beginPath(); g.moveTo(x, LAB_Y); g.lineTo(x, LAB_Y + 4); g.stroke();
-      if ((t - this.start) % step === 0) {
-        const label = t === this.start || t === this.end ? formatHM(t, this.tz) : ":" + formatHM(t, this.tz).slice(3);
+      if (t % step === 0) {
+        const hm = formatHM(t, this.tz);
+        const label = hm.endsWith(":00") ? hm : ":" + hm.slice(3);
         const tw = g.measureText(label).width;
         g.fillText(label, Math.min(w - tw, Math.max(0, x - tw / 2)), LAB_Y + 3);
       }

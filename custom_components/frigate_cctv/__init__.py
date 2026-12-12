@@ -19,6 +19,7 @@ from .const import (
     STATIC_URL,
     WEBCOMPONENT,
 )
+from .export_view import ExportView
 from .store import PanelStore
 
 FRONTEND_DIR = Path(__file__).parent / "frontend"
@@ -45,6 +46,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not domain_data.get("ws_registered"):
         websocket.async_register(hass)
         domain_data["ws_registered"] = True
+        hass.http.register_view(ExportView(hass))
 
     await panel_custom.async_register_panel(
         hass,

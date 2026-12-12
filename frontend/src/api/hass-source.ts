@@ -93,8 +93,9 @@ export class HassSource implements DataSource {
     return { Authorization: `Bearer ${this.hass.auth.data.access_token}` };
   }
 
-  async exportUrl(cam: string, start: number, end: number): Promise<string | null> {
-    const path = `/api/frigate/${this.instance}/recording/${encodeURIComponent(cam)}/start/${Math.floor(start)}/end/${Math.ceil(end)}`;
+  async exportUrl(cam: string, start: number, end: number, fileName: string): Promise<string | null> {
+    // Served by our integration: streams the clip with a Content-Disposition filename.
+    const path = `/api/frigate_cctv/export/${encodeURIComponent(this.instance)}/${encodeURIComponent(cam)}/${Math.floor(start)}/${Math.ceil(end)}?name=${encodeURIComponent(fileName)}`;
     const r = await this.hass.callWS<{ path: string }>({ type: "auth/sign_path", path, expires: 300 });
     return this.base() + r.path;
   }

@@ -22,7 +22,8 @@ Vybraná kamera přehrává záznam, ostatní zůstávají živě.
 - **Velký čas** (např. 14:32:15) je tlačítko: klepněte a napište čas (14:32, 14:32:15 nebo 143215), Enter.
 - Tlačítka: **|◀** předchozí úsek záznamu, **−10 / −1 / +1 / +10** sekundy, **▶ / ❚❚** přehrát a pauza, **▶|** další úsek.
 - Rychlost **0,5× 1× 2× 4×**.
-- **Hodiny**: barevné mají záznam, šedé ne. **Dny**: stejně.
+- **Denní lišta**: tmavá = noc, světlá = den (podle slunce), modrý proužek dole = nahrané hodiny, modrý rámeček = co je právě na ose. Klepnutím na lištu se osa nastaví na hodinu kolem zvoleného místa (půl hodiny před a po).
+- **Dny**: barevné mají záznam, šedé ne.
 
 ### Přepnutí kamery při vyšetřování
 

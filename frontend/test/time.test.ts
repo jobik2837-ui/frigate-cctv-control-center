@@ -1,3 +1,4 @@
+import { sunTimes } from "../src/time/sun";
 import { describe, expect, it } from "vitest";
 import { hoursOfDay, last7Days, localToUtc, parseTimeOfDay, startOfDay, formatHMS, fileStamp, addDays } from "../src/time/tz";
 import { toRanges, nearest, planExport, vodPieces, wallToVideo, videoToWall, coverage, summaryToHourSet, hasRecordingIn, nextRangeStart, prevRangeStart } from "../src/time/recordings";
@@ -72,4 +73,12 @@ describe("recordings", () => {
     expect(hasRecordingIn(set, utc("2026-12-12T13:00:00Z"), utc("2026-12-12T14:00:00Z"))).toBe(true);
     expect(hasRecordingIn(set, utc("2026-12-12T12:00:00Z"), utc("2026-12-12T13:00:00Z"))).toBe(false);
   });
+});
+
+it("sunrise/sunset in Prague, 12 Dec 2026", () => {
+  const noon = Date.UTC(2026, 11, 12, 11, 0) / 1000;
+  const s = sunTimes(noon, 50.08, 14.42)!;
+  const hm = (t: number) => new Date(t * 1000).toLocaleTimeString("cs-CZ", { timeZone: "Europe/Prague", hour: "2-digit", minute: "2-digit" });
+  expect(hm(s.rise)).toMatch(/^07:(4|5)\d$/);
+  expect(hm(s.set)).toMatch(/^15:(5\d)|16:0\d$/);
 });

@@ -117,7 +117,7 @@ export class CcPlayback extends LitElement {
   }
 
   render() {
-    return html`<video playsinline muted disablepictureinpicture
+    return html`<video playsinline muted disablepictureinpicture poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
       @timeupdate=${this.onTime}
       @playing=${() => this.fire("state", "playing")}
       @pause=${() => this.fire("state", "paused")}

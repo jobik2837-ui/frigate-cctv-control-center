@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.3 – 2026-12-12
+
+- Export v aplikaci HA: nová adresa integrace `/api/frigate_cctv/export/…` (podepsaná, 5 min) streamuje MP4 s názvem souboru (Content-Disposition), bez načítání do paměti telefonu. Záložní tlačítko „Otevřít v prohlížeči“.
+- Výběr hodiny nahradila denní lišta: noc–den–noc podle východu a západu slunce, pruh nahraných hodin, okno osy. Klepnutí nastaví osu na ±30 min kolem zvoleného času.
+- Časová osa ukazuje libovolné hodinové okno (popisky zarovnané na čtvrthodiny).
+- Zvuk a maximalizace: jednobarevné SVG ikony, ikona zvuku se mění i při přehrávání záznamu.
+- Při načítání videa jen černé pole (bez systémové ikony „play“ v aplikaci).
+- Ikona integrace (`brand/`, HA 2026.3+).
+
 ## 0.1.2 – 2026-12-12
 
 Úpravy podle prvního použití na telefonu.

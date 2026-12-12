@@ -1,3 +1,4 @@
+import { svg } from "lit";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, query, state } from "lit/decorators.js";
 import type { CameraInfo, DataSource } from "../api/types";
@@ -7,6 +8,13 @@ import { formatHMS } from "../time/tz";
 import { tokens } from "./styles";
 
 /** One camera tile. Live via go2rtc MSE; snapshots as fallback; playback is slotted in by the panel. */
+const I = (d: unknown) => svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const SPK = svg`<path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor" stroke="none"/>`;
+const ICON_MUTE = I(svg`${SPK}<path d="M16.5 9.5l5 5M21.5 9.5l-5 5"/>`);
+const ICON_SOUND = I(svg`${SPK}<path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/>`);
+const ICON_MAX = I(svg`<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>`);
+const ICON_MIN = I(svg`<path d="M20 10h-6V4M4 14h6v6M14 10l7-7M10 14l-7 7"/>`);
+
 @customElement("cc-tile")
 export class CcTile extends LitElement {
   @property({ attribute: false }) cam!: CameraInfo;
@@ -43,6 +51,10 @@ export class CcTile extends LitElement {
     .st-pending { color: var(--cc-pending); } .st-off { color: var(--cc-offline); } .st-none { color: var(--cc-text-2); }
     .demo { position: absolute; left: 4px; bottom: 4px; background: var(--cc-demo); color: #000; font-size: var(--cc-fs-xs); font-weight: 600; padding: 0 6px; line-height: 18px; border-radius: var(--cc-radius-1); z-index: 2; }
     .msg { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 8px; font-size: var(--cc-fs-xs); color: var(--cc-text-2); z-index: 1; pointer-events: none; }
+    .snd, .max { width: 40px; height: 40px; min-height: 40px; padding: 0; display: grid; place-items: center; color: var(--cc-text); }
+    .snd svg, .max svg { width: 22px; height: 22px; }
+    .snd[aria-pressed="true"] { color: var(--cc-select); }
+    video { background: #000; }
     .snd { position: absolute; left: 2px; bottom: 2px; z-index: 4; background: rgba(0,0,0,.6); border: 0; }
     .max { position: absolute; right: 2px; bottom: 2px; z-index: 4; background: rgba(0,0,0,.6); border: 0; }
     .hatch { background: repeating-linear-gradient(45deg, var(--cc-gap) 0 2px, transparent 2px 6px); }
@@ -54,7 +66,7 @@ export class CcTile extends LitElement {
   }
 
   updated(ch: Map<string, unknown>) {
-    const v = this.renderRoot.querySelector("video"); if (v && v.muted === this.sound) v.muted = !this.sound;
+    const v = this.renderRoot.querySelector("video"); const on = this.sound && !this.playback; if (v && v.muted === on) v.muted = !on;
     const want = !this.playback && this.active && this.cam?.online !== false;
     if (this.source?.demo) { this.syncDemo(want || this.playback); return; }
     const stream = this.desiredStream();
@@ -117,7 +129,7 @@ export class CcTile extends LitElement {
   render() {
     const demo = this.source?.demo;
     return html`
-      ${demo ? html`<canvas></canvas>` : html`<video muted playsinline autoplay disablepictureinpicture
+      ${demo ? html`<canvas></canvas>` : html`<video muted playsinline autoplay disablepictureinpicture poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
           ?hidden=${this.playback || this.live === "unsupported"}></video>`}
       ${this.snap && !this.playback ? html`<img alt="" src=${this.snap} />` : nothing}
       ${this.playback && !demo ? html`<slot></slot>` : nothing}
@@ -128,8 +140,8 @@ export class CcTile extends LitElement {
       <button class="hit" aria-label=${`${this.label}${this.selected ? ", vybraná" : ""}`} aria-pressed=${this.selected ? "true" : "false"}
         @click=${() => this.fire("tile-select")} @dblclick=${() => this.fire("tile-maximize")}></button>
       <div class="ring"></div>
-      ${this.selected && !demo ? html`<button class="snd" aria-label=${this.sound ? "Vypnout zvuk" : "Zapnout zvuk"} aria-pressed=${this.sound ? "true" : "false"} @click=${() => this.fire("tile-sound")}>${this.sound ? "🔊" : "🔇"}</button>` : nothing}
-      ${this.selected ? html`<button class="max" aria-label=${this.maximized ? "Zpět do mřížky" : "Maximalizovat"} @click=${() => this.fire("tile-maximize")}>${this.maximized ? "⤡" : "⤢"}</button>` : nothing}
+      ${this.selected && !demo ? html`<button class="snd" aria-label=${this.sound ? "Vypnout zvuk" : "Zapnout zvuk"} aria-pressed=${this.sound ? "true" : "false"} @click=${() => this.fire("tile-sound")}>${this.sound ? ICON_SOUND : ICON_MUTE}</button>` : nothing}
+      ${this.selected ? html`<button class="max" aria-label=${this.maximized ? "Zpět do mřížky" : "Maximalizovat"} @click=${() => this.fire("tile-maximize")}>${this.maximized ? ICON_MIN : ICON_MAX}</button>` : nothing}
     `;
   }
 }

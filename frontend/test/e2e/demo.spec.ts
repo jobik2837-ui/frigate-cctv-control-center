@@ -32,8 +32,7 @@ test("record mode shows time navigation", async ({ page }) => {
   await p.getByRole("radio", { name: "▶ ZÁZNAM" }).click();
   await expect(p.getByRole("button", { name: "Zpět o 10 sekund" })).toBeEnabled();
   await expect(p.getByRole("radiogroup", { name: "Den" }).getByRole("radio")).toHaveCount(7);
-  const hours = await p.getByRole("radiogroup", { name: "Hodina" }).getByRole("radio").count();
-  expect([23, 24, 25]).toContain(hours);
+  await expect(p.getByRole("slider", { name: "Den – výběr času" })).toBeVisible();
   await expect(p.getByRole("radiogroup", { name: "Den" }).getByRole("radio").last()).toContainText("dnes");
 });
 
@@ -63,8 +62,12 @@ test("switching camera keeps time and warns when it has no recording", async ({ 
 test("export defaults to −2/+5 min and never claims success falsely", async ({ page }) => {
   const p = panel(page);
   await p.getByRole("radio", { name: "▶ ZÁZNAM" }).click();
-  // pick an earlier hour so the +5 min window is not clamped to "now"
-  await p.getByRole("radiogroup", { name: "Hodina" }).getByRole("radio", { disabled: false }).first().click();
+  // tap early in the day bar so the +5 min window is not clamped to "now"
+  const bar = p.getByRole("slider", { name: "Den – výběr času" });
+  const box = (await bar.boundingBox())!;
+  await bar.click({ position: { x: box.width * 0.2, y: box.height / 2 } });
+  await expect(p.locator(".head .time")).toHaveText(/^0[45]:/);
+  await p.getByRole("button", { name: "Pauza" }).click().catch(() => {});
   await p.getByRole("button", { name: "⇩ Export" }).click();
   const dlg = p.locator("dialog#export");
   await expect(dlg).toContainText("−2 min 0 s");
@@ -83,4 +86,13 @@ test("time input validates", async ({ page }) => {
   await p.getByLabel("Čas HH:MM:SS").fill("25:00");
   await p.getByLabel("Čas HH:MM:SS").press("Enter");
   await expect(p.getByRole("alert")).toContainText("neexistuje");
+});
+
+test("day bar tap centres the 1 h timeline on the tapped time", async ({ page }) => {
+  const p = panel(page);
+  await p.getByRole("radio", { name: "▶ ZÁZNAM" }).click();
+  const bar = p.getByRole("slider", { name: "Den – výběr času" });
+  const box = (await bar.boundingBox())!;
+  await bar.click({ position: { x: box.width * 0.5, y: box.height / 2 } }); // ~12:00
+  await expect(p.locator(".head .time")).toHaveText(/^1[12]:/);
 });

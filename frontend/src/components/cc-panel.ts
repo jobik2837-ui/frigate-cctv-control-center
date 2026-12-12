@@ -16,6 +16,7 @@ import { tokens } from "./styles";
 import "./cc-tile";
 import "./cc-timeline";
 import "./cc-playback";
+import "./cc-daybar";
 
 type Mode = "live" | "record";
 interface Notice { text: string; target?: number }
@@ -46,7 +47,8 @@ export class FrigateCctvPanel extends LitElement {
   @state() private mode: Mode = "live";
   @state() private days: DaySlot[] = [];
   @state() private dayIdx = 6;
-  @state() private hourIdx = 0;
+  @state() private winStart = 0;
+  private seekGen = 0;
   @state() private cursor = 0;
   @state() private scrubTs: number | null = null;
   @state() private hourSet = new Map<number, unknown>();
@@ -207,8 +209,8 @@ export class FrigateCctvPanel extends LitElement {
   private cam(): CameraInfo | undefined { return this.cams.find((c) => c.name === this.selected); }
   private camTitle(c?: CameraInfo) { return c ? (this.cfg.names[c.name] || c.title) : ""; }
   private get tz() { return this.source?.tz ?? "Europe/Prague"; }
-  private hours(): HourSlot[] { const d = this.days[this.dayIdx]; return d ? hoursOfDay(d.start, this.tz) : []; }
-  private hour(): HourSlot | undefined { return this.hours()[this.hourIdx]; }
+  /** The 1-hour timeline window (not necessarily aligned to clock hours). */
+  private hour(): { start: number; end: number } | undefined { return this.winStart ? { start: this.winStart, end: this.winStart + 3600 } : undefined; }
 
   // ---------- data ----------
   private async loadSummary() {
@@ -255,11 +257,17 @@ export class FrigateCctvPanel extends LitElement {
   private locate(ts: number) {
     const d = this.days.findIndex((x) => ts >= x.start && ts < x.end);
     if (d < 0) return false;
-    const hs = hoursOfDay(this.days[d].start, this.tz);
-    const hi = Math.max(0, hs.findIndex((x) => ts >= x.start && ts < x.end));
-    const changed = d !== this.dayIdx || hi !== this.hourIdx;
-    this.dayIdx = d; this.hourIdx = hi;
+    let ws = this.winStart;
+    if (!ws || ts < ws || ts >= ws + 3600) ws = this.windowAround(ts);
+    const changed = d !== this.dayIdx || ws !== this.winStart;
+    this.dayIdx = d; this.winStart = ws;
     return changed;
+  }
+
+  /** Window of 1 h centred on ts (5-min aligned), not reaching more than 5 min into the future. */
+  private windowAround(ts: number) {
+    const now = this.source?.now() ?? ts;
+    return Math.floor(Math.min(ts - 1800, now - 3300) / 300) * 300;
   }
 
   private async seek(ts: number, play?: boolean) {
@@ -272,7 +280,9 @@ export class FrigateCctvPanel extends LitElement {
     if (play !== undefined) this.playing = play;
     // Set the target before loading so the player never sees a stale seekTo.
     this.seekTo = ts; this.seekSeq++;
+    const gen = ++this.seekGen;
     if (changed || !this.segments.length) await this.loadHour(false);
+    if (gen !== this.seekGen) return; // a newer seek superseded this one
     if (isCovered(this.ranges, ts)) { this.notice = undefined; if (play === undefined) this.playing = true; }
     else this.checkCoverage();
     this.seekTo = ts; this.seekSeq++;
@@ -300,17 +310,20 @@ export class FrigateCctvPanel extends LitElement {
   private pickDay(i: number) {
     const d = this.days[i]; if (!d) return;
     const hs = hoursOfDay(d.start, this.tz);
-    const cur = this.hour();
+    const cur = this.days[this.dayIdx];
+    const offset = cur ? Math.max(0, this.cursor - cur.start) : 0;
+    const want = d.start + Math.min(offset, d.end - d.start - 1);
     const avail = hs.filter((h) => hasRecordingIn(this.hourSet, h.start, h.end));
-    const pick = avail.find((h) => h.hour === cur?.hour) ?? avail[avail.length - 1] ?? hs[0];
-    const offset = cur ? Math.max(0, this.cursor - cur.start) : 0;
-    this.seek(pick.start + Math.min(offset, pick.end - pick.start - 1));
+    const ok = avail.some((h) => want >= h.start && want < h.end);
+    const ts = ok || !avail.length ? want : avail[avail.length - 1].start + 1800;
+    this.pickTime(ts);
   }
-  private pickHour(i: number) {
-    const h = this.hours()[i]; if (!h) return;
-    const cur = this.hour();
-    const offset = cur ? Math.max(0, this.cursor - cur.start) : 0;
-    this.seek(h.start + Math.min(offset, h.end - h.start - 1));
+  /** Day-bar tap: centre the timeline window on ts and go there. */
+  private pickTime(ts: number) {
+    this.winStart = this.windowAround(ts);
+    this.dayIdx = Math.max(0, this.days.findIndex((x) => ts >= x.start && ts < x.end));
+    this.segments = []; this.ranges = [];
+    this.seek(ts, true);
   }
 
   private step(sec: number) { this.seek(this.cursor + sec); }
@@ -427,17 +440,17 @@ export class FrigateCctvPanel extends LitElement {
       // Inside the Home Assistant app a large Blob crashes the WebView bridge:
       // hand a short-lived signed URL to the phone's download manager instead.
       if (isCompanionApp()) {
-        const url = await this.source.exportUrl(c.name, p.start, p.end);
+        const url = await this.source.exportUrl(c.name, p.start, p.end, name);
         if (url) {
           const a = document.createElement("a");
           a.href = url; a.download = name; a.rel = "noopener";
           document.body.appendChild(a); a.click(); a.remove();
-          this.exp = { ...this.exp, phase: "handed", file: name };
+          this.exp = { ...this.exp, phase: "handed", file: name, url };
           return;
         }
       }
       const blob = await this.source.exportClip(c.name, p.start, p.end, (got, total) => { this.exp = { ...this.exp, got, total }; }, this.exportAbort.signal);
-      if (this.exp.url) URL.revokeObjectURL(this.exp.url);
+      if (this.exp.url?.startsWith("blob:")) URL.revokeObjectURL(this.exp.url);
       const url = URL.createObjectURL(blob);
       this.exp = { ...this.exp, phase: "done", got: blob.size, file: name, url };
       this.download();
@@ -461,7 +474,7 @@ export class FrigateCctvPanel extends LitElement {
     this.renderRoot.querySelector<HTMLDialogElement>("#export")?.close();
     this.exportOpen = false;
     const url = this.exp.url;
-    if (url) setTimeout(() => URL.revokeObjectURL(url), 60000);
+    if (url?.startsWith("blob:")) setTimeout(() => URL.revokeObjectURL(url), 60000);
   };
 
   // ---------- config ----------
@@ -503,7 +516,7 @@ export class FrigateCctvPanel extends LitElement {
           const sel = cam.name === this.selected;
           const pb = rec && sel;
           return html`<cc-tile .cam=${cam} .source=${this.source} .label=${this.camTitle(cam)}
-            ?selected=${sel} ?maximized=${sel && this.maximized} ?playback=${pb} ?active=${this.visible} ?sound=${sel && this.sound && !pb}
+            ?selected=${sel} ?maximized=${sel && this.maximized} ?playback=${pb} ?active=${this.visible} ?sound=${sel && this.sound}
             @tile-sound=${() => { this.sound = !this.sound; }}
             .playbackLabel=${formatHMS(this.scrubTs ?? this.cursor, this.tz)} ?noRecording=${pb && !!this.notice}
             @tile-select=${() => this.selectCam(cam.name)}
@@ -525,7 +538,7 @@ export class FrigateCctvPanel extends LitElement {
             @click=${() => { this.ptzOpen = !this.ptzOpen; }}>✥ OVLÁDÁNÍ</button>
         </div>
         ${!rec && c?.ptz && this.ptzOpen ? this.renderPtz(c) : nothing}
-        ${rec ? html`${this.renderTimeline(rec, c)}${this.renderHours(rec)}${this.renderDays(rec)}` : nothing}
+        ${rec ? html`${this.renderTimeline(rec, c)}${this.renderDayBar()}${this.renderDays(rec)}` : nothing}
       </div>
       ${this.exportOpen ? this.renderExport(c) : nothing}
       ${this.configOpen ? this.renderConfig() : nothing}
@@ -603,17 +616,14 @@ export class FrigateCctvPanel extends LitElement {
     this.seek(ts, true);
   }
 
-  private renderHours(rec: boolean) {
-    const now = this.source!.now();
-    return html`<div class="section ${rec ? "" : "off"}"><div class="hours" role="radiogroup" aria-label="Hodina">
-      ${this.hours().map((h, i) => {
-        const avail = h.start < now && hasRecordingIn(this.hourSet, h.start, h.end);
-        const sel = rec && i === this.hourIdx;
-        return html`<button class="cell ${avail ? "avail" : "empty"}" role="radio" aria-checked=${sel ? "true" : "false"}
-          aria-label=${`${h.label} hodin${h.repeat ? " (podruhé)" : ""}${avail ? "" : ", bez záznamu"}`}
-          ?disabled=${!avail && !sel} @click=${() => this.pickHour(i)}>${h.label}${h.repeat ? "′" : ""}</button>`;
-      })}
-    </div></div>`;
+  private renderDayBar() {
+    const d = this.days[this.dayIdx]; if (!d) return nothing;
+    const h = this.hour();
+    const cfg = (this.hass as any)?.config;
+    return html`<div class="section"><cc-daybar .start=${d.start} .end=${d.end} .winStart=${h?.start ?? 0} .winEnd=${h?.end ?? 0}
+      .cursor=${this.scrubTs ?? this.cursor} .now=${this.source!.now()} .hourSet=${this.hourSet} .tz=${this.tz}
+      .lat=${cfg?.latitude ?? 50.08} .lon=${cfg?.longitude ?? 14.42}
+      @pick=${(e: CustomEvent<number>) => this.pickTime(e.detail)}></cc-daybar></div>`;
   }
 
   private renderDays(rec: boolean) {
@@ -652,7 +662,8 @@ export class FrigateCctvPanel extends LitElement {
       ${e.phase === "checking" ? html`<p role="status">Ověřuji dostupnost záznamu…</p>` : nothing}
       ${e.phase === "done" ? html`<p role="status">✓ Hotovo, ${mb(e.got)}: <span translate="no">${e.file}</span></p>` : nothing}
       ${e.phase === "error" ? html`<p class="err" role="alert">⚠ ${e.error}</p>` : nothing}
-      ${e.phase === "handed" ? html`<p role="status">⇩ Záznam ověřen a stahování předáno telefonu. Průběh a dokončení ukazuje Android v oznámeních, soubor bude ve Stažených souborech (název určí telefon). Odkaz platí 5 minut.</p>` : nothing}
+      ${e.phase === "handed" ? html`<p role="status">⇩ Záznam ověřen a stahování předáno telefonu. Průběh a dokončení ukazuje Android v oznámeních, soubor <span translate="no">${e.file}</span> bude ve Stažených souborech. Kdyby stahování nezačalo, otevřete ho v prohlížeči (odkaz platí 5 minut).</p>
+        <p><button @click=${() => window.open(e.url, "_blank", "noopener")}>Otevřít v prohlížeči</button></p>` : nothing}
       <div class="actions">
         <button @click=${this.closeExport}>${busy ? "Zrušit" : "Zavřít"}</button>
         ${e.phase === "done" ? html`<button class="primary" @click=${this.download}>⇩ Stáhnout znovu</button>`
