@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1 – 2026-12-12
+
+Opravy z testu se skutečnými kamerami.
+
+- Po přepnutí do ZÁZNAM se mohl čas skočit na 01:00:00 (závod mezi načtením hodiny a přehrávačem).
+- Prohlížeč bez podpory H.265 (např. Edge bez rozšíření HEVC) teď ukáže jasnou hlášku místo prázdného přehrávače a nezkouší načítat donekonečna.
+
 ## 0.1.0 – 2026-12-12
 
 První verze.

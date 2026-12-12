@@ -53,6 +53,7 @@ export class FrigateCctvPanel extends LitElement {
   @state() private seekTo = 0;
   @state() private seekSeq = 0;
   @state() private notice?: Notice;
+  @state() private playState = "";
   @state() private visible = true;
   @state() private loadError = "";
   @state() private timeInput = false;
@@ -261,6 +262,8 @@ export class FrigateCctvPanel extends LitElement {
     const changed = this.locate(ts);
     this.cursor = ts; this.scrubTs = null;
     if (play !== undefined) this.playing = play;
+    // Set the target before loading so the player never sees a stale seekTo.
+    this.seekTo = ts; this.seekSeq++;
     if (changed || !this.segments.length) await this.loadHour(false);
     if (isCovered(this.ranges, ts)) { this.notice = undefined; if (play === undefined) this.playing = true; }
     else this.checkCoverage();
@@ -279,7 +282,7 @@ export class FrigateCctvPanel extends LitElement {
 
   private selectCam(name: string) {
     if (!name || name === this.selected) return;
-    this.selected = name;
+    this.selected = name; this.playState = "";
     this.segments = []; this.ranges = []; this.reviews = [];
     this.loadSummary();
     if (this.mode === "record") this.loadHour(true).then(() => { this.seekTo = this.cursor; this.seekSeq++; });
@@ -327,7 +330,7 @@ export class FrigateCctvPanel extends LitElement {
   // ---------- playback events ----------
   private onTime = (e: CustomEvent<number>) => { if (this.scrubTs === null) this.cursor = e.detail; };
   private onEnded = () => { const h = this.hour(); if (h) this.findAcrossHours(h.end, 1); };
-  private onNoData = (e: CustomEvent<number>) => { this.cursor = e.detail; this.checkCoverage(); };
+  private onNoData = (e: CustomEvent<number>) => { if (!(e.detail > 0)) return; if (!this.segments.length) return; this.cursor = e.detail; this.checkCoverage(); };
 
   private demoTick() {
     if (this.mode !== "record" || !this.playing || this.notice) return;
@@ -487,7 +490,7 @@ export class FrigateCctvPanel extends LitElement {
                 .windowStart=${this.hour()?.start ?? 0} .windowEnd=${this.hour()?.end ?? 0}
                 .segments=${this.segments} .seekTo=${this.seekTo} .seekSeq=${this.seekSeq}
                 ?playing=${this.playing && !this.notice && this.visible} .rate=${this.rate}
-                @time=${this.onTime} @ended=${this.onEnded} @nodata=${this.onNoData}></cc-playback>` : nothing}
+                @time=${this.onTime} @ended=${this.onEnded} @nodata=${this.onNoData} @state=${(e: CustomEvent<string>) => { this.playState = e.detail; }}></cc-playback>` : nothing}
           </cc-tile>`;
         })}
       </div>
@@ -540,6 +543,8 @@ export class FrigateCctvPanel extends LitElement {
         <button class="exportbtn" ?disabled=${!rec} @click=${this.openExport}>⇩ Export</button>
       </div>
       ${this.timeError ? html`<div class="err" role="alert">${this.timeError}</div>` : nothing}
+      ${rec && this.playState === "unsupported" ? html`<div class="notice err" role="alert">⚠ Tento prohlížeč neumí přehrát záznam (kodek H.265). Použijte aplikaci Home Assistant v telefonu nebo Chrome či Edge s hardwarovým dekódováním H.265. Export MP4 funguje.</div>` : nothing}
+      ${rec && this.playState === "error" ? html`<div class="notice err" role="status">⚠ Záznam se nepodařilo načíst, zkouším znovu…</div>` : nothing}
       ${rec && this.notice ? html`<div class="notice" role="status">⚠ ${this.notice.text}
         ${this.notice.target !== undefined ? html`<button @click=${() => this.seek(this.notice!.target!, true)}>Přejít</button>` : nothing}</div>` : nothing}
       <cc-timeline .start=${h?.start ?? 0} .end=${h?.end ?? 3600} .segments=${rec ? this.segments : []} .ranges=${rec ? this.ranges : []}

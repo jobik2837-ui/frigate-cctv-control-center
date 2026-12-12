@@ -1,4 +1,4 @@
-# Testovací zpráva – 0.1.0
+# Testovací zpráva – 0.1.1
 
 Stavy: **A** = automaticky otestováno · **R** = ručně otestováno · **N** = neověřeno (důvod).
 
@@ -15,7 +15,9 @@ Stavy: **A** = automaticky otestováno · **R** = ručně otestováno · **N** =
 | Živý obraz MSE přes HA proxy | podepsaná URL, HEVC init + data | A | skript (websocket) proti skutečnému HA |
 | Export MP4 přes HA proxy | 20 s klip, video/mp4 | A | skript proti skutečnému HA |
 | PTZ | vlevo/vpravo + stop na H8c a otočném H7c, ověřeno snímky | R | |
-| Panel ve skutečném HA (PC) | | N | doplní se po nasazení |
+| Panel ve skutečném HA – Chrome (Windows), 1440×900 a 412×915 | panel se načte, 6× živý obraz MSE (HEVC), ZÁZNAM přehrává (2560 px), hodiny a dny podle skutečných záznamů, přepnutí kamery drží čas, export 3 min MP4 (2,8 MB za 1,7 s, platný MP4), žádné chyby v konzoli | A | Playwright skript proti skutečnému HA (mimo repozitář, používá token) |
+| Panel ve skutečném HA – Edge (Windows) bez rozšíření HEVC | živě se ukazují obnovované snímky, export funguje, přehrávání ukáže hlášku o H.265 | A | |
+| PTZ z panelu | kamery se pohnuly | R | ověřil uživatel |
 | Android – aplikace HA | | N | vyžaduje telefon |
 | Android – Chrome, tablet | | N | vyžaduje zařízení |
 | Firefox | | N | HEVC podpora závisí na zařízení |

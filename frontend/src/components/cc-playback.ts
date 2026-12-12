@@ -78,8 +78,10 @@ export class CcPlayback extends LitElement {
         },
       });
       this.hls = hls;
-      hls.on(Hls.Events.MANIFEST_PARSED, () => { this.ready = true; this.applySeek(true); });
+      hls.on(Hls.Events.MANIFEST_PARSED, () => { this.ready = true; this.fire("state", "ready"); this.applySeek(true); });
       hls.on(Hls.Events.ERROR, (_e, d) => {
+        const codecErr = d.details === Hls.ErrorDetails.MANIFEST_INCOMPATIBLE_CODECS_ERROR || d.details === Hls.ErrorDetails.BUFFER_ADD_CODEC_ERROR || d.details === Hls.ErrorDetails.BUFFER_INCOMPATIBLE_CODECS_ERROR;
+        if (codecErr) { this.fire("state", "unsupported"); this.destroy(); this.loadedKey = key; return; }
         if (!d.fatal) return;
         if (d.type === Hls.ErrorTypes.MEDIA_ERROR) { hls.recoverMediaError(); return; }
         this.fire("state", "error");

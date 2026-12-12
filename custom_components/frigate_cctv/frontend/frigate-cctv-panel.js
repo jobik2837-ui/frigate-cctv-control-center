@@ -14449,7 +14449,7 @@ var Il = class extends De {
 		this.fire("state", "loading");
 		let t = this.source.vodUrl(this.cam, this.windowStart, this.windowEnd), n = this.video;
 		if (Fl.isSupported()) {
-			let e = new Fl({
+			let r = new Fl({
 				maxBufferLength: 30,
 				backBufferLength: 30,
 				enableWorker: !0,
@@ -14459,14 +14459,14 @@ var Il = class extends De {
 					for (let [t, n] of Object.entries(r)) e.setRequestHeader(t, n);
 				}
 			});
-			this.hls = e, e.on(Fl.Events.MANIFEST_PARSED, () => {
-				this.ready = !0, this.applySeek(!0);
-			}), e.on(Fl.Events.ERROR, (t, n) => {
-				n.fatal && (n.type === Fl.ErrorTypes.MEDIA_ERROR ? e.recoverMediaError() : (this.fire("state", "error"), this.retryTimer = window.setTimeout(() => {
+			this.hls = r, r.on(Fl.Events.MANIFEST_PARSED, () => {
+				this.ready = !0, this.fire("state", "ready"), this.applySeek(!0);
+			}), r.on(Fl.Events.ERROR, (t, n) => {
+				n.details === Fl.ErrorDetails.MANIFEST_INCOMPATIBLE_CODECS_ERROR || n.details === Fl.ErrorDetails.BUFFER_ADD_CODEC_ERROR || n.details === Fl.ErrorDetails.BUFFER_INCOMPATIBLE_CODECS_ERROR ? (this.fire("state", "unsupported"), this.destroy(), this.loadedKey = e) : n.fatal && (n.type === Fl.ErrorTypes.MEDIA_ERROR ? r.recoverMediaError() : (this.fire("state", "error"), this.retryTimer = window.setTimeout(() => {
 					let e = this.loadedKey;
 					this.loadedKey = "", this.load(e);
 				}, 4e3)));
-			}), e.loadSource(t), e.attachMedia(n);
+			}), r.loadSource(t), r.attachMedia(n);
 		} else this.fire("state", "error");
 	}
 	applySeek(e = !1) {
@@ -14496,7 +14496,7 @@ var Ll = [
 	4
 ], $ = class extends De {
 	constructor(...e) {
-		super(...e), this.narrow = !1, this.cams = [], this.cfg = { ...Ne }, this.selected = "", this.maximized = !1, this.mode = "live", this.days = [], this.dayIdx = 6, this.hourIdx = 0, this.cursor = 0, this.scrubTs = null, this.hourSet = /* @__PURE__ */ new Map(), this.segments = [], this.ranges = [], this.reviews = [], this.playing = !0, this.rate = 1, this.seekTo = 0, this.seekSeq = 0, this.visible = !0, this.loadError = "", this.timeInput = !1, this.timeError = "", this.ptzError = "", this.ptzActive = null, this.configOpen = !1, this.exportOpen = !1, this.exp = {
+		super(...e), this.narrow = !1, this.cams = [], this.cfg = { ...Ne }, this.selected = "", this.maximized = !1, this.mode = "live", this.days = [], this.dayIdx = 6, this.hourIdx = 0, this.cursor = 0, this.scrubTs = null, this.hourSet = /* @__PURE__ */ new Map(), this.segments = [], this.ranges = [], this.reviews = [], this.playing = !0, this.rate = 1, this.seekTo = 0, this.seekSeq = 0, this.playState = "", this.visible = !0, this.loadError = "", this.timeInput = !1, this.timeError = "", this.ptzError = "", this.ptzActive = null, this.configOpen = !1, this.exportOpen = !1, this.exp = {
 			phase: "edit",
 			pre: 120,
 			post: 300,
@@ -14511,7 +14511,7 @@ var Ll = [
 			let e = this.hour();
 			e && this.findAcrossHours(e.end, 1);
 		}, this.onNoData = (e) => {
-			this.cursor = e.detail, this.checkCoverage();
+			e.detail > 0 && this.segments.length && (this.cursor = e.detail, this.checkCoverage());
 		}, this.onKey = (e) => {
 			let t = e.composedPath();
 			if (!t.includes(this) || t.some((e) => e.tagName === "INPUT" || e.tagName === "SELECT" || e.tagName === "TEXTAREA") || this.configOpen || this.exportOpen) return;
@@ -14801,13 +14801,13 @@ var Ll = [
 		if (!this.source) return;
 		e = Math.min(Math.round(e), Math.floor(this.source.now() - 5)), this.days.length && e < this.days[0].start && (e = this.days[0].start), this.mode = "record";
 		let n = this.locate(e);
-		this.cursor = e, this.scrubTs = null, t !== void 0 && (this.playing = t), (n || !this.segments.length) && await this.loadHour(!1), it(this.ranges, e) ? (this.notice = void 0, t === void 0 && (this.playing = !0)) : this.checkCoverage(), this.seekTo = e, this.seekSeq++;
+		this.cursor = e, this.scrubTs = null, t !== void 0 && (this.playing = t), this.seekTo = e, this.seekSeq++, (n || !this.segments.length) && await this.loadHour(!1), it(this.ranges, e) ? (this.notice = void 0, t === void 0 && (this.playing = !0)) : this.checkCoverage(), this.seekTo = e, this.seekSeq++;
 	}
 	setMode(e) {
 		e !== this.mode && this.source && (e === "record" ? (this.days = Ze(this.source.now(), this.tz), this.seek(this.cursor || this.source.now() - 60, !0)) : (this.mode = "live", this.notice = void 0, this.playing = !1));
 	}
 	selectCam(e) {
-		e && e !== this.selected && (this.selected = e, this.segments = [], this.ranges = [], this.reviews = [], this.loadSummary(), this.mode === "record" && this.loadHour(!0).then(() => {
+		e && e !== this.selected && (this.selected = e, this.playState = "", this.segments = [], this.ranges = [], this.reviews = [], this.loadSummary(), this.mode === "record" && this.loadHour(!0).then(() => {
 			this.seekTo = this.cursor, this.seekSeq++;
 		}));
 	}
@@ -14926,7 +14926,9 @@ var Ll = [
                 .windowStart=${this.hour()?.start ?? 0} .windowEnd=${this.hour()?.end ?? 0}
                 .segments=${this.segments} .seekTo=${this.seekTo} .seekSeq=${this.seekSeq}
                 ?playing=${this.playing && !this.notice && this.visible} .rate=${this.rate}
-                @time=${this.onTime} @ended=${this.onEnded} @nodata=${this.onNoData}></cc-playback>` : F}
+                @time=${this.onTime} @ended=${this.onEnded} @nodata=${this.onNoData} @state=${(e) => {
+				this.playState = e.detail;
+			}}></cc-playback>` : F}
           </cc-tile>`;
 		})}
       </div>
@@ -14972,6 +14974,8 @@ var Ll = [
         <button class="exportbtn" ?disabled=${!e} @click=${this.openExport}>⇩ Export</button>
       </div>
       ${this.timeError ? P`<div class="err" role="alert">${this.timeError}</div>` : F}
+      ${e && this.playState === "unsupported" ? P`<div class="notice err" role="alert">⚠ Tento prohlížeč neumí přehrát záznam (kodek H.265). Použijte aplikaci Home Assistant v telefonu nebo Chrome či Edge s hardwarovým dekódováním H.265. Export MP4 funguje.</div>` : F}
+      ${e && this.playState === "error" ? P`<div class="notice err" role="status">⚠ Záznam se nepodařilo načíst, zkouším znovu…</div>` : F}
       ${e && this.notice ? P`<div class="notice" role="status">⚠ ${this.notice.text}
         ${this.notice.target === void 0 ? F : P`<button @click=${() => this.seek(this.notice.target, !0)}>Přejít</button>`}</div>` : F}
       <cc-timeline .start=${n?.start ?? 0} .end=${n?.end ?? 3600} .segments=${e ? this.segments : []} .ranges=${e ? this.ranges : []}
@@ -15096,4 +15100,4 @@ var Ll = [
     </dialog>`;
 	}
 };
-R([I({ attribute: !1 })], $.prototype, "hass", void 0), R([I({ type: Boolean })], $.prototype, "narrow", void 0), R([I({ attribute: !1 })], $.prototype, "panel", void 0), R([L()], $.prototype, "source", void 0), R([L()], $.prototype, "cams", void 0), R([L()], $.prototype, "cfg", void 0), R([L()], $.prototype, "selected", void 0), R([L()], $.prototype, "maximized", void 0), R([L()], $.prototype, "mode", void 0), R([L()], $.prototype, "days", void 0), R([L()], $.prototype, "dayIdx", void 0), R([L()], $.prototype, "hourIdx", void 0), R([L()], $.prototype, "cursor", void 0), R([L()], $.prototype, "scrubTs", void 0), R([L()], $.prototype, "hourSet", void 0), R([L()], $.prototype, "segments", void 0), R([L()], $.prototype, "ranges", void 0), R([L()], $.prototype, "reviews", void 0), R([L()], $.prototype, "playing", void 0), R([L()], $.prototype, "rate", void 0), R([L()], $.prototype, "seekTo", void 0), R([L()], $.prototype, "seekSeq", void 0), R([L()], $.prototype, "notice", void 0), R([L()], $.prototype, "visible", void 0), R([L()], $.prototype, "loadError", void 0), R([L()], $.prototype, "timeInput", void 0), R([L()], $.prototype, "timeError", void 0), R([L()], $.prototype, "ptzError", void 0), R([L()], $.prototype, "ptzActive", void 0), R([L()], $.prototype, "configOpen", void 0), R([L()], $.prototype, "draft", void 0), R([L()], $.prototype, "exportOpen", void 0), R([L()], $.prototype, "exp", void 0), $ = R([Oe("frigate-cctv-panel")], $);
+R([I({ attribute: !1 })], $.prototype, "hass", void 0), R([I({ type: Boolean })], $.prototype, "narrow", void 0), R([I({ attribute: !1 })], $.prototype, "panel", void 0), R([L()], $.prototype, "source", void 0), R([L()], $.prototype, "cams", void 0), R([L()], $.prototype, "cfg", void 0), R([L()], $.prototype, "selected", void 0), R([L()], $.prototype, "maximized", void 0), R([L()], $.prototype, "mode", void 0), R([L()], $.prototype, "days", void 0), R([L()], $.prototype, "dayIdx", void 0), R([L()], $.prototype, "hourIdx", void 0), R([L()], $.prototype, "cursor", void 0), R([L()], $.prototype, "scrubTs", void 0), R([L()], $.prototype, "hourSet", void 0), R([L()], $.prototype, "segments", void 0), R([L()], $.prototype, "ranges", void 0), R([L()], $.prototype, "reviews", void 0), R([L()], $.prototype, "playing", void 0), R([L()], $.prototype, "rate", void 0), R([L()], $.prototype, "seekTo", void 0), R([L()], $.prototype, "seekSeq", void 0), R([L()], $.prototype, "notice", void 0), R([L()], $.prototype, "playState", void 0), R([L()], $.prototype, "visible", void 0), R([L()], $.prototype, "loadError", void 0), R([L()], $.prototype, "timeInput", void 0), R([L()], $.prototype, "timeError", void 0), R([L()], $.prototype, "ptzError", void 0), R([L()], $.prototype, "ptzActive", void 0), R([L()], $.prototype, "configOpen", void 0), R([L()], $.prototype, "draft", void 0), R([L()], $.prototype, "exportOpen", void 0), R([L()], $.prototype, "exp", void 0), $ = R([Oe("frigate-cctv-panel")], $);
