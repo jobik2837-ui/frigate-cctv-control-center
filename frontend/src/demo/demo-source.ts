@@ -80,6 +80,12 @@ export class DemoSource implements DataSource {
     return { ...job };
   }
   async exportList(): Promise<ExportJob[]> { return this.jobs.map((j) => ({ ...j })); }
+  async exportThumb(): Promise<string | null> {
+    const c = document.createElement("canvas"); c.width = 320; c.height = 180;
+    const g = c.getContext("2d")!; g.fillStyle = "#252B34"; g.fillRect(0, 0, 320, 180);
+    g.fillStyle = "#FFD23F"; g.font = "bold 36px sans-serif"; g.textAlign = "center"; g.fillText("DEMO", 160, 102);
+    return c.toDataURL("image/png");
+  }
   async exportDelete(id: string): Promise<void> { this.jobs = this.jobs.filter((j) => j.id !== id); }
   async exportFileUrl(file: string): Promise<string> {
     return URL.createObjectURL(new Blob([`DEMO EXPORT – nejde o skutečný záznam.\n${file}\n`], { type: "text/plain" }));

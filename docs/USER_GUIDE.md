@@ -21,8 +21,8 @@ Vybraná kamera přehrává záznam, ostatní zůstávají živě.
 - **Časová osa** ukazuje jednu hodinu: modrý pruh = záznam, šrafování = mezera, fialové sloupce = pohyb, růžový kruh = osoba, tyrkysový čtverec = auto, modrá čára = vybraný čas. Tažením prstem nebo myší vyberete čas, video se přesune po puštění.
 - **Velký čas** (např. 14:32:15) je tlačítko: klepněte a napište čas (14:32, 14:32:15 nebo 143215), Enter.
 - Tlačítka: **|◀** předchozí úsek záznamu, **−10 / −1 / +1 / +10** sekundy, **▶ / ❚❚** přehrát a pauza, **▶|** další úsek.
-- Rychlost **0,5× 1× 2× 4×**.
-- **Denní lišta**: tmavá = noc, světlá = den (podle slunce), modrý proužek dole = nahrané hodiny, modrý rámeček = co je právě na ose. Klepnutím na lištu se osa nastaví na hodinu kolem zvoleného místa (půl hodiny před a po).
+- Rychlost **0,5× 1× 2× 4×**. Krajní tlačítka v téže řadě skočí 5 s před předchozí / další událost (osoba, auto).
+- **Denní lišta**: tmavá = noc, světlá = den (podle slunce), modrý proužek dole = nahrané hodiny, modrý rámeček = co je právě na ose. Klepnutím nebo tažením po liště se osa nastaví na hodinu kolem zvoleného místa (půl hodiny před a po).
 - **Dny**: barevné mají záznam, šedé ne.
 
 ### Přepnutí kamery při vyšetřování
@@ -33,7 +33,7 @@ Při přepnutí na jinou kameru zůstává stejný čas. Když tam záznam není
 
 V režimu ZÁZNAM nastavte čas a klepněte **⇩ Export**. Výchozí úsek je 2 minuty před a 5 minut po označeném čase, tlačítky ho změníte (max. 60 min). Panel ověří, že v úseku je záznam, a **Exportovat do složky** zařadí export do fronty na serveru. Hotový soubor (MP4 bez překódování, název `Kamera_RRRR-MM-DD_HH-MM-SS.mp4`) se uloží do složky `cctv_exporty` (Média → Místní média) a nikdy se nemaže automaticky.
 
-Všechny exporty najdete pod tlačítkem **⇩ Exporty** v hlavičce. **⇩ Stáhnout**: v aplikaci Home Assistant se soubor otevře v prohlížeči telefonu a odtud se stáhne; v prohlížeči na PC se stáhne rovnou. **Smazat** může jen správce.
+Všechny exporty najdete v záložce **Exporty** v hlavičce (karty s náhledem). **⇩ Stáhnout**: v aplikaci Home Assistant se soubor otevře v prohlížeči telefonu a odtud se stáhne; v prohlížeči na PC se stáhne rovnou. **Smazat** může jen správce.
 
 ## Klávesy (PC)
 

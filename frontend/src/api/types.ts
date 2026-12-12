@@ -40,6 +40,8 @@ export interface DataSource {
   exportStart(req: { camera: string; title: string; start: number; end: number; file: string }): Promise<ExportJob>;
   exportList(): Promise<ExportJob[]>;
   exportDelete(id: string): Promise<void>;
+  /** data: URL of a preview JPEG, or null. */
+  exportThumb(id: string): Promise<string | null>;
   /** Short-lived signed download URL of a finished export. */
   exportFileUrl(file: string): Promise<string>;
   ptzMove(cam: CameraInfo, dir: PtzDir): Promise<void>;

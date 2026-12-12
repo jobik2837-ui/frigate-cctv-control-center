@@ -23,7 +23,7 @@ export class CcTimeline extends LitElement {
   private ro?: ResizeObserver;
 
   static styles = [tokens, css`
-    :host { display: block; position: relative; user-select: none; -webkit-user-select: none; }
+    :host { display: block; position: relative; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
     .wrap { position: relative; height: 80px; touch-action: none; cursor: pointer; border-radius: var(--cc-radius-1); }
     :host([disabled]) .wrap { cursor: default; opacity: .4; }
     canvas { display: block; width: 100%; height: 100%; }
@@ -117,6 +117,8 @@ export class CcTimeline extends LitElement {
   }
 
   private down(e: PointerEvent) {
+    if (this.disabled) return;
+    e.preventDefault(); e.stopPropagation();
     this.dragging = true;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     this.dragTs = this.ts(e.clientX);
@@ -125,6 +127,7 @@ export class CcTimeline extends LitElement {
   }
   private move(e: PointerEvent) {
     if (!this.dragging) return;
+    e.preventDefault(); e.stopPropagation();
     this.dragTs = this.ts(e.clientX);
     this.emit("scrub", this.dragTs);
     this.draw();

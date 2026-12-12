@@ -97,6 +97,10 @@ export class HassSource implements DataSource {
     return this.hass.callWS<ExportJob>({ type: "frigate_cctv/export/start", ...req, start: Math.floor(req.start), end: Math.ceil(req.end) });
   }
   async exportList(): Promise<ExportJob[]> { return this.hass.callWS<ExportJob[]>({ type: "frigate_cctv/export/list" }); }
+  async exportThumb(id: string): Promise<string | null> {
+    const r = await this.hass.callWS<{ jpeg: string | null }>({ type: "frigate_cctv/export/thumb", export_id: id });
+    return r.jpeg ? `data:image/jpeg;base64,${r.jpeg}` : null;
+  }
   async exportDelete(id: string): Promise<void> { await this.hass.callWS({ type: "frigate_cctv/export/delete", export_id: id }); }
   async exportFileUrl(file: string): Promise<string> {
     const r = await this.hass.callWS<{ path: string }>({ type: "auth/sign_path", path: `/api/frigate_cctv/file/${encodeURIComponent(file)}`, expires: 300 });

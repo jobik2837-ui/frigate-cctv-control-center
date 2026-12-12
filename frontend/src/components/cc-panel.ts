@@ -1,4 +1,4 @@
-import { LitElement, css, html, nothing } from "lit";
+import { LitElement, css, html, nothing, svg } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type { CameraInfo, DataSource, ExportJob, PanelConfig, PtzDir, ReviewItem } from "../api/types";
 import { DEFAULT_CONFIG } from "../api/types";
@@ -30,6 +30,10 @@ function isCompanionApp(): boolean {
   const w = window as any;
   return !!(w.externalApp || w.webkit?.messageHandlers?.getExternalAuth);
 }
+
+const EV = svg`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path d="M7 19c0-3 2.2-5 5-5s5 2 5 5"/>`;
+const ICON_EV_PREV = svg`<svg viewBox="0 0 34 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6 2 12l6 6"/><g transform="translate(10 0)">${EV}</g></svg>`;
+const ICON_EV_NEXT = svg`<svg viewBox="0 0 34 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(0 0)">${EV}</g><path d="M26 6l6 6-6 6"/></svg>`;
 
 const RATES = [0.5, 1, 2, 4];
 
@@ -111,7 +115,10 @@ export class FrigateCctvPanel extends LitElement {
     .steps button { padding: 0 2px; min-width: 0; min-height: 48px; }
     .steps .play { border-color: var(--cc-rec); color: var(--cc-rec); font-size: var(--cc-fs-m); }
     .steps .play:disabled { border-color: var(--cc-surface-2); color: var(--cc-disabled); }
-    .rates { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+    .rates { display: grid; grid-template-columns: 1.2fr repeat(4, minmax(0, 1fr)) 1.2fr; gap: 4px; }
+    .rates .ev { display: inline-flex; align-items: center; justify-content: center; gap: 2px; padding: 0 4px; }
+    .rates .ev svg { width: 30px; height: 20px; }
+    .controls { user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
     .rates button { min-width: 0; }
     .rates button[aria-checked="true"]:not(:disabled) { background: var(--cc-select); color: var(--cc-on-select); border-color: var(--cc-select); }
     .exportbtn { margin-left: auto; }
@@ -133,6 +140,25 @@ export class FrigateCctvPanel extends LitElement {
     .err { color: var(--cc-offline); font-size: var(--cc-fs-s); }
     dialog { background: var(--cc-surface); color: var(--cc-text); border: 1px solid var(--cc-line); border-radius: var(--cc-radius-3); padding: 12px; width: min(520px, calc(100vw - 16px)); max-height: calc(100vh - 32px); overflow: auto; overscroll-behavior: contain; }
     dialog::backdrop { background: rgba(0,0,0,.6); }
+    .tabs { display: inline-grid; grid-auto-flow: column; gap: 0; }
+    .tabs button { min-height: 40px; border-radius: 0; font-weight: 600; background: var(--cc-surface); }
+    .tabs button:first-child { border-radius: var(--cc-radius-2) 0 0 var(--cc-radius-2); }
+    .tabs button:last-child { border-radius: 0 var(--cc-radius-2) var(--cc-radius-2) 0; }
+    .tabs button[aria-selected="true"] { background: var(--cc-select); color: var(--cc-on-select); border-color: var(--cc-select); }
+    .spacer { flex: 1; }
+    .exports { grid-column: 1 / -1; display: grid; gap: 8px; }
+    .exports .hint { margin: 0; color: var(--cc-text-2); font-size: var(--cc-fs-s); }
+    .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+    .card { background: var(--cc-surface); border: 1px solid var(--cc-line); border-radius: var(--cc-radius-3); overflow: hidden; display: grid; }
+    .card .thumb { position: relative; aspect-ratio: 16 / 9; background: #000; display: grid; place-items: center; color: var(--cc-text-3); font-size: 28px; }
+    .card .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .card .dur { position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,.72); color: var(--cc-text); font-size: var(--cc-fs-xs); padding: 0 6px; border-radius: var(--cc-radius-1); line-height: 20px; }
+    .card .meta { display: grid; gap: 2px; padding: 8px 10px 4px; min-width: 0; }
+    .card .meta b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .card .meta span { color: var(--cc-text-2); font-size: var(--cc-fs-s); }
+    .card .acts { display: flex; gap: 6px; padding: 6px 10px 10px; }
+    .card .acts .primary { flex: 1; }
+    .empty { color: var(--cc-text-2); }
     .jobs { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
     .jobs li { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; padding: 8px; background: var(--cc-surface-2); border-radius: var(--cc-radius-2); }
     .jobs .js { grid-column: 1; color: var(--cc-text-2); font-size: var(--cc-fs-s); }
@@ -336,6 +362,24 @@ export class FrigateCctvPanel extends LitElement {
   }
 
   private step(sec: number) { this.seek(this.cursor + sec); }
+  /** Jump to 5 s before the nearest person/car event to the right (dir 1) or left (dir -1). */
+  private async jumpEvent(dir: 1 | -1) {
+    const c = this.cam(); if (!c || !this.source) return;
+    const cur = this.scrubTs ?? this.cursor;
+    const now = this.source.now();
+    const from = dir > 0 ? cur : (this.days[0]?.start ?? cur - 7 * 86400);
+    const to = dir > 0 ? now : cur;
+    let revs: ReviewItem[] = [];
+    try { revs = await this.source.reviews(c.name, from - 10, to + 10); } catch { /* handled below */ }
+    const targets = revs.map((r) => r.start - 5).sort((a, b) => a - b);
+    const t = dir > 0 ? targets.find((x) => x > cur + 0.5) : [...targets].reverse().find((x) => x < cur - 1.5);
+    if (t === undefined) {
+      this.notice = { text: dir > 0 ? "Napravo už není žádná událost (osoba, auto)." : "Nalevo už není žádná událost (osoba, auto)." };
+      setTimeout(() => { if (this.notice?.target === undefined) this.checkCoverage(); }, 3000);
+      return;
+    }
+    this.seek(t, true);
+  }
   private nextRange() {
     const t = nextRangeStart(this.ranges, this.cursor);
     if (t !== null) this.seek(t, true);
@@ -481,13 +525,16 @@ export class FrigateCctvPanel extends LitElement {
     try { await this.source.exportDelete(j.id); } catch (err) { this.loadError = `Export se nepodařilo smazat (${err instanceof Error ? err.message : err}).`; }
     this.pollJobs();
   }
-  private openExports = async () => {
-    this.exportsOpen = true;
+  private openExports = () => {
+    this.exportsOpen = true; this.maximized = false; this.playing = false;
     this.pollJobs();
-    await this.updateComplete;
-    this.renderRoot.querySelector<HTMLDialogElement>("#exports")?.showModal();
   };
-  private closeExports = () => { this.renderRoot.querySelector<HTMLDialogElement>("#exports")?.close(); this.exportsOpen = false; };
+  private thumbs = new Map<string, string | null>();
+  private loadThumb(j: ExportJob) {
+    if (j.status !== "done" || this.thumbs.has(j.id) || !this.source) return;
+    this.thumbs.set(j.id, null);
+    this.source.exportThumb(j.id).then((u) => { if (u) { this.thumbs.set(j.id, u); this.requestUpdate(); } }).catch(() => this.thumbs.delete(j.id));
+  }
   private fileName(c: CameraInfo, start: number) {
     const base = this.camTitle(c).normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || c.name;
     return `${base}_${fileStamp(start, this.tz)}.mp4`;
@@ -526,10 +573,14 @@ export class FrigateCctvPanel extends LitElement {
       <header>
         ${this.narrow ? html`<button aria-label="Menu" @click=${() => this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true }))}>☰</button>` : nothing}
         ${this.maximized ? html`<button @click=${() => (this.maximized = false)}>← Zpět</button>` : nothing}
-        <h1>${this.maximized ? this.camTitle(c) : "Kamery"}</h1>
-        <button aria-label="Uložené exporty" @click=${this.openExports}>⇩ Exporty${this.jobs.some((j) => j.status === "queued" || j.status === "running") ? " ◌" : ""}</button>
-        <button aria-label="Nastavení kamer" @click=${this.openConfig}>⚙ Kamery</button>
+        ${this.maximized ? html`<h1>${this.camTitle(c)}</h1>` : html`<div class="tabs" role="tablist" aria-label="Zobrazení">
+          <button role="tab" aria-selected=${!this.exportsOpen ? "true" : "false"} @click=${() => { this.exportsOpen = false; }}>Kamery</button>
+          <button role="tab" aria-selected=${this.exportsOpen ? "true" : "false"} @click=${this.openExports}>Exporty${this.jobs.some((j) => j.status === "queued" || j.status === "running") ? " ◌" : ""}</button>
+        </div>`}
+        <span class="spacer"></span>
+        <button aria-label="Nastavení kamer" @click=${this.openConfig}>⚙</button>
       </header>
+      ${this.exportsOpen ? this.renderExports() : html`
       ${this.source.demo ? html`<div class="demo-bar" role="note">DEMO: ukázková data, nejde o skutečné kamery.</div>` : nothing}
       ${this.loadError ? html`<div class="notice err" role="alert">${this.loadError}</div>` : nothing}
       <div class="grid ${this.maximized ? "max" : ""}">
@@ -561,9 +612,8 @@ export class FrigateCctvPanel extends LitElement {
         ${!rec && c?.ptz && this.ptzOpen ? this.renderPtz(c) : nothing}
         ${rec ? html`${this.renderTimeline(rec, c)}${this.renderDayBar()}${this.renderDays(rec)}` : nothing}
       </div>
-      ${this.exportOpen ? this.renderExport(c) : nothing}
+      ${this.exportOpen ? this.renderExport(c) : nothing}`}
       ${this.configOpen ? this.renderConfig() : nothing}
-      ${this.exportsOpen ? this.renderExports() : nothing}
     </div>`;
   }
 
@@ -619,7 +669,9 @@ export class FrigateCctvPanel extends LitElement {
         <button ?disabled=${!rec} aria-label="Další úsek" @click=${() => this.nextRange()}>▶|</button>
       </div>
       <div class="rates" role="radiogroup" aria-label="Rychlost přehrávání">
+        <button class="ev" ?disabled=${!rec} aria-label="Předchozí událost (5 s před ní)" title="Předchozí událost" @click=${() => this.jumpEvent(-1)}>${ICON_EV_PREV}</button>
         ${RATES.map((r) => html`<button role="radio" ?disabled=${!rec} aria-checked=${this.rate === r ? "true" : "false"} @click=${() => (this.rate = r)}>${String(r).replace(".", ",")}×</button>`)}
+        <button class="ev" ?disabled=${!rec} aria-label="Další událost (5 s před ní)" title="Další událost" @click=${() => this.jumpEvent(1)}>${ICON_EV_NEXT}</button>
       </div>
     </div>`;
   }
@@ -684,7 +736,7 @@ export class FrigateCctvPanel extends LitElement {
       ${e.phase === "queued" ? this.renderJobLine(this.jobs.find((j) => j.id === e.jobId)) : nothing}
       <div class="actions">
         <button @click=${this.closeExport}>Zavřít</button>
-        ${e.phase === "queued" ? html`<button @click=${() => { this.closeExport(); this.openExports(); }}>Seznam exportů</button>`
+        ${e.phase === "queued" ? html`<button @click=${() => { this.closeExport(); this.openExports(); }}>Přejít na exporty</button>`
           : e.phase === "error" ? html`<button class="primary" @click=${this.planExport}>Zkusit znovu</button>`
           : html`<button class="primary" ?disabled=${!p?.ok || e.phase !== "edit"} @click=${this.runExport}>Exportovat do složky</button>`}
       </div>
@@ -705,19 +757,28 @@ export class FrigateCctvPanel extends LitElement {
 
   private renderExports() {
     const mb = (b: number) => `${(b / 1048576).toFixed(1).replace(".", ",")} MB`;
-    const day = (t: number) => { const z = zonedParts(t, this.tz); return `${z.day}. ${z.month}.`; };
-    return html`<dialog id="exports" @cancel=${(ev: Event) => { ev.preventDefault(); this.closeExports(); }}>
-      <h2>Exporty</h2>
-      <p class="hint">Uložené ve složce <b translate="no">cctv_exporty</b> (Média → Místní média). Nic se nemaže automaticky.${isCompanionApp() ? " V aplikaci se soubor otevře v prohlížeči telefonu, odkud se stáhne." : ""}</p>
-      ${this.jobs.length ? html`<ul class="jobs">${this.jobs.map((j) => html`<li>
-        <div class="jt"><b translate="no">${j.title || j.camera}</b> <span class="num">${day(j.start)} ${formatHMS(j.start, this.tz)}–${formatHMS(j.end, this.tz)}</span></div>
-        <div class="js num">${j.status === "done" ? `✓ ${mb(j.bytes)}` : j.status === "error" ? html`<span class="err">⚠ ${j.error}</span>` : j.status === "running" ? `◌ Exportuji… ${mb(j.bytes)}` : "◌ Ve frontě"}</div>
-        <div class="ja">
-          ${j.status === "done" ? html`<button class="primary" @click=${() => this.downloadJob(j)}>⇩ Stáhnout</button>` : nothing}
-          ${this.cfg.is_admin && (j.status === "done" || j.status === "error") ? html`<button aria-label=${`Smazat ${j.file}`} @click=${() => this.deleteJob(j)}>Smazat</button>` : nothing}
-        </div></li>`)}</ul>` : html`<p>Zatím žádné exporty.</p>`}
-      <div class="actions"><button @click=${this.closeExports}>Zavřít</button></div>
-    </dialog>`;
+    const dur = (x: number) => `${Math.floor(x / 60)}:${String(Math.round(x % 60)).padStart(2, "0")}`;
+    const day = (t: number) => { const z = zonedParts(t, this.tz); return `${z.day}. ${z.month}. ${z.year}`; };
+    return html`<section class="exports" aria-label="Exporty">
+      <p class="hint">Složka <b translate="no">cctv_exporty</b> (také Média → Místní média). Nic se nemaže automaticky.${isCompanionApp() ? " Stažení otevře soubor v prohlížeči telefonu." : ""}</p>
+      ${this.jobs.length ? html`<div class="cards">${this.jobs.map((j) => {
+        this.loadThumb(j);
+        const th = this.thumbs.get(j.id);
+        return html`<article class="card">
+          <div class="thumb">${th ? html`<img alt="" src=${th} />` : html`<span>${j.status === "done" ? "" : j.status === "error" ? "⚠" : "◌"}</span>`}
+            <span class="dur num">${dur(j.end - j.start)}</span></div>
+          <div class="meta">
+            <b translate="no">${j.title || j.camera}</b>
+            <span class="num">${day(j.start)} · ${formatHMS(j.start, this.tz)}–${formatHMS(j.end, this.tz)}</span>
+            <span class="num st">${j.status === "done" ? mb(j.bytes) : j.status === "error" ? html`<span class="err">⚠ ${j.error}</span>` : j.status === "running" ? `◌ Exportuji… ${mb(j.bytes)}` : "◌ Ve frontě"}</span>
+          </div>
+          <div class="acts">
+            ${j.status === "done" ? html`<button class="primary" @click=${() => this.downloadJob(j)}>⇩ Stáhnout</button>` : nothing}
+            ${this.cfg.is_admin && (j.status === "done" || j.status === "error") ? html`<button aria-label=${`Smazat ${j.file}`} @click=${() => this.deleteJob(j)}>Smazat</button>` : nothing}
+          </div>
+        </article>`;
+      })}</div>` : html`<p class="empty">Zatím žádné exporty. Vytvoříte je v režimu ZÁZNAM tlačítkem ⇩ Export.</p>`}
+    </section>`;
   }
 
   private renderConfig() {

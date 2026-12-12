@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 – 2026-12-12
+
+- Exporty mají vlastní záložku (Kamery | Exporty) s kartami: náhled z videa (ffmpeg na serveru, složka `.nahledy`), kamera, datum, čas, délka, velikost, Stáhnout, Smazat.
+- Denní lišta: tažení prstem s ukázkou času a okna ±30 min; bez ukazatele kurzoru.
+- Dotyk na časové ose a denní liště ovládá jen danou osu (zachycení ukazatele, bez výběru a zvýraznění okolí).
+- Nová tlačítka u rychlosti: skok 5 s před předchozí / další událost (osoba, auto), hledá v celých 7 dnech.
+
 ## 0.2.0 – 2026-12-12
 
 - Exporty běží na serveru ve frontě a ukládají se do složky `cctv_exporty` v médiích HA (Média → Místní média). Nic se nemaže automaticky, smazat může jen správce.

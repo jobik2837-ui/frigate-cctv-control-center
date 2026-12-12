@@ -79,8 +79,11 @@ test("export defaults to −2/+5 min and never claims success falsely", async ({
   const download = page.waitForEvent("download");
   await dlg.getByRole("button", { name: "⇩ Stáhnout" }).click();
   expect((await download).suggestedFilename()).toMatch(/_DEMO\.txt$/);
-  await dlg.getByRole("button", { name: "Seznam exportů" }).click();
-  await expect(p.locator("dialog#exports li")).toHaveCount(1);
+  await dlg.getByRole("button", { name: "Přejít na exporty" }).click();
+  await expect(p.locator(".cards .card")).toHaveCount(1);
+  await expect(p.locator(".card .thumb img")).toBeVisible();
+  await p.getByRole("tab", { name: "Kamery" }).click();
+  await expect(p.locator("cc-tile")).toHaveCount(6);
 });
 
 test("time input validates", async ({ page }) => {
@@ -99,4 +102,22 @@ test("day bar tap centres the 1 h timeline on the tapped time", async ({ page })
   const box = (await bar.boundingBox())!;
   await bar.click({ position: { x: box.width * 0.5, y: box.height / 2 } }); // ~12:00
   await expect(p.locator(".head .time")).toHaveText(/^1[12]:/);
+});
+
+test("event buttons jump 5 s before the nearest person/car event", async ({ page }) => {
+  const p = panel(page);
+  await p.getByRole("radio", { name: "▶ ZÁZNAM" }).click();
+  const bar = p.getByRole("slider", { name: "Den – výběr času" });
+  const box = (await bar.boundingBox())!;
+  await bar.click({ position: { x: box.width * 0.4, y: box.height / 2 } });
+  await p.getByRole("button", { name: "Pauza" }).click().catch(() => {});
+  const read = async () => { const [h, m, s] = (await p.locator(".head .time").innerText()).split(":").map(Number); return h * 3600 + m * 60 + s; };
+  const t0 = await read();
+  await p.getByRole("button", { name: "Další událost (5 s před ní)" }).click();
+  await expect.poll(read).toBeGreaterThan(t0);
+  const t1 = await read();
+  expect((t1 + 5) % 600).toBe(137); // demo events sit at :x2:17 + 10-min grid
+  await p.getByRole("button", { name: "Pauza" }).click().catch(() => {});
+  await p.getByRole("button", { name: "Předchozí událost (5 s před ní)" }).click();
+  await expect.poll(read).toBeLessThan(t1);
 });

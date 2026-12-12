@@ -703,6 +703,13 @@ var Fe = {
 	async exportList() {
 		return this.hass.callWS({ type: "frigate_cctv/export/list" });
 	}
+	async exportThumb(e) {
+		let t = await this.hass.callWS({
+			type: "frigate_cctv/export/thumb",
+			export_id: e
+		});
+		return t.jpeg ? `data:image/jpeg;base64,${t.jpeg}` : null;
+	}
 	async exportDelete(e) {
 		await this.hass.callWS({
 			type: "frigate_cctv/export/delete",
@@ -904,6 +911,12 @@ var He = class {
 	}
 	async exportList() {
 		return this.jobs.map((e) => ({ ...e }));
+	}
+	async exportThumb() {
+		let e = document.createElement("canvas");
+		e.width = 320, e.height = 180;
+		let t = e.getContext("2d");
+		return t.fillStyle = "#252B34", t.fillRect(0, 0, 320, 180), t.fillStyle = "#FFD23F", t.font = "bold 36px sans-serif", t.textAlign = "center", t.fillText("DEMO", 160, 102), e.toDataURL("image/png");
 	}
 	async exportDelete(e) {
 		this.jobs = this.jobs.filter((t) => t.id !== e);
@@ -1453,7 +1466,7 @@ var At = class extends ke {
 	}
 	static {
 		this.styles = [_t, o`
-    :host { display: block; position: relative; user-select: none; -webkit-user-select: none; }
+    :host { display: block; position: relative; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
     .wrap { position: relative; height: 80px; touch-action: none; cursor: pointer; border-radius: var(--cc-radius-1); }
     :host([disabled]) .wrap { cursor: default; opacity: .4; }
     canvas { display: block; width: 100%; height: 100%; }
@@ -1522,10 +1535,10 @@ var At = class extends ke {
 		}
 	}
 	down(e) {
-		this.dragging = !0, e.currentTarget.setPointerCapture(e.pointerId), this.dragTs = this.ts(e.clientX), this.emit("scrub", this.dragTs), this.draw();
+		this.disabled || (e.preventDefault(), e.stopPropagation(), this.dragging = !0, e.currentTarget.setPointerCapture(e.pointerId), this.dragTs = this.ts(e.clientX), this.emit("scrub", this.dragTs), this.draw());
 	}
 	move(e) {
-		this.dragging && (this.dragTs = this.ts(e.clientX), this.emit("scrub", this.dragTs), this.draw());
+		this.dragging && (e.preventDefault(), e.stopPropagation(), this.dragTs = this.ts(e.clientX), this.emit("scrub", this.dragTs), this.draw());
 	}
 	up() {
 		if (!this.dragging) return;
@@ -14542,16 +14555,17 @@ function Gl(e, t, n) {
 // src/components/cc-daybar.ts
 var Kl = class extends ke {
 	constructor(...e) {
-		super(...e), this.start = 0, this.end = 86400, this.winStart = 0, this.winEnd = 0, this.cursor = 0, this.now = 0, this.hourSet = /* @__PURE__ */ new Map(), this.lat = 50.08, this.lon = 14.42, this.tz = "Europe/Prague";
+		super(...e), this.start = 0, this.end = 86400, this.winStart = 0, this.winEnd = 0, this.cursor = 0, this.now = 0, this.hourSet = /* @__PURE__ */ new Map(), this.lat = 50.08, this.lon = 14.42, this.tz = "Europe/Prague", this.dragTs = null;
 	}
 	static {
 		this.styles = [_t, o`
-    :host { display: block; user-select: none; touch-action: none; }
+    :host { display: block; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+    .bar { touch-action: none; }
     .bar { position: relative; height: 44px; border-radius: var(--cc-radius-2); overflow: hidden; cursor: pointer; border: 1px solid var(--cc-line); }
     .rec { position: absolute; bottom: 0; height: 6px; background: var(--cc-avail); }
     .future { position: absolute; top: 0; bottom: 0; right: 0; background: repeating-linear-gradient(45deg, rgba(0,0,0,.45) 0 2px, transparent 2px 6px); }
     .win { position: absolute; top: 0; bottom: 0; border: 2px solid var(--cc-select); background: rgba(124,196,255,.18); border-radius: 3px; }
-    .cur { position: absolute; top: -1px; bottom: -1px; width: 2px; background: var(--cc-select); }
+    .drag { position: absolute; top: 2px; transform: translateX(-50%); background: var(--cc-select); color: var(--cc-on-select); font-size: var(--cc-fs-xs); font-weight: 600; padding: 0 6px; border-radius: var(--cc-radius-1); pointer-events: none; font-variant-numeric: tabular-nums; }
     .labels { position: relative; height: 16px; font-size: var(--cc-fs-xs); color: var(--cc-text-3); font-variant-numeric: tabular-nums; }
     .labels span { position: absolute; transform: translateX(-50%); top: 2px; }
     .labels span:first-child { transform: none; } .labels span:last-child { transform: translateX(-100%); }
@@ -14567,10 +14581,22 @@ var Kl = class extends ke {
 		let i = (e) => `${Math.max(0, Math.min(100, this.pct(e))).toFixed(2)}%`;
 		return `linear-gradient(to right, ${t} 0%, ${t} ${i(e.rise - 2700)}, ${n} ${i(e.rise)}, ${r} ${i(e.rise + 3600)}, ${r} ${i(e.set - 3600)}, ${n} ${i(e.set)}, ${t} ${i(e.set + 2700)}, ${t} 100%)`;
 	}
-	onPointer(e) {
-		let t = e.currentTarget.getBoundingClientRect(), n = Math.max(0, Math.min(1, (e.clientX - t.left) / t.width)), r = Math.round(this.start + n * (this.end - this.start));
-		this.dispatchEvent(new CustomEvent("pick", {
-			detail: r,
+	tsAt(e) {
+		let t = e.currentTarget.getBoundingClientRect(), n = Math.max(0, Math.min(1, (e.clientX - t.left) / t.width));
+		return Math.round(this.start + n * (this.end - this.start));
+	}
+	down(e) {
+		e.preventDefault(), e.stopPropagation(), e.currentTarget.setPointerCapture(e.pointerId), this.dragTs = this.tsAt(e);
+	}
+	move(e) {
+		this.dragTs !== null && (e.preventDefault(), e.stopPropagation(), this.dragTs = this.tsAt(e));
+	}
+	up(e) {
+		if (this.dragTs === null) return;
+		e.stopPropagation();
+		let t = this.dragTs;
+		this.dragTs = null, e.type === "pointerup" && this.dispatchEvent(new CustomEvent("pick", {
+			detail: t,
 			bubbles: !0,
 			composed: !0
 		}));
@@ -14580,23 +14606,27 @@ var Kl = class extends ke {
 		return P`
       <div class="bar" style="background:${this.gradient()}" role="slider" tabindex="0"
         aria-label="Den – výběr času" aria-valuemin=${this.start} aria-valuemax=${this.end} aria-valuenow=${this.cursor}
-        aria-valuetext=${nt(this.cursor, this.tz)} @pointerdown=${this.onPointer}>
+        aria-valuetext=${nt(this.cursor, this.tz)}
+        @pointerdown=${this.down} @pointermove=${this.move} @pointerup=${this.up} @pointercancel=${this.up}>
         ${e.filter((e) => gt(this.hourSet, e.start, e.end) && e.start < this.now).map((e) => P`<div class="rec" style="left:${this.pct(e.start)}%;width:${this.pct(Math.min(e.end, this.now)) - this.pct(e.start)}%"></div>`)}
         ${this.now < this.end ? P`<div class="future" style="left:${Math.max(0, this.pct(this.now))}%"></div>` : ""}
         ${t ? P`<span class="sun" style="left:${this.pct(t.rise)}%" aria-hidden="true">☀↑</span><span class="sun" style="left:${this.pct(t.set)}%" aria-hidden="true">☀↓</span>` : ""}
-        ${this.winEnd > this.start && this.winStart < this.end ? P`<div class="win" style="left:${Math.max(0, this.pct(this.winStart))}%;width:${Math.min(100, this.pct(this.winEnd)) - Math.max(0, this.pct(this.winStart))}%"></div>` : ""}
-        ${this.cursor >= this.start && this.cursor < this.end ? P`<div class="cur" style="left:${this.pct(this.cursor)}%"></div>` : ""}
+        ${(() => {
+			let e = this.dragTs === null ? this.winStart : this.dragTs - 1800, t = this.dragTs === null ? this.winEnd : this.dragTs + 1800;
+			return t > this.start && e < this.end ? P`<div class="win" style="left:${Math.max(0, this.pct(e))}%;width:${Math.min(100, this.pct(t)) - Math.max(0, this.pct(e))}%"></div>` : "";
+		})()}
+        ${this.dragTs === null ? "" : P`<span class="drag" style="left:${Math.min(92, Math.max(8, this.pct(this.dragTs)))}%">${nt(this.dragTs, this.tz)}</span>`}
       </div>
       <div class="labels">${n.map((e) => P`<span style="left:${this.pct(e.start)}%">${e.label}</span>`)}<span style="left:100%">24</span></div>`;
 	}
 };
-R([I({ type: Number })], Kl.prototype, "start", void 0), R([I({ type: Number })], Kl.prototype, "end", void 0), R([I({ type: Number })], Kl.prototype, "winStart", void 0), R([I({ type: Number })], Kl.prototype, "winEnd", void 0), R([I({ type: Number })], Kl.prototype, "cursor", void 0), R([I({ type: Number })], Kl.prototype, "now", void 0), R([I({ attribute: !1 })], Kl.prototype, "hourSet", void 0), R([I({ type: Number })], Kl.prototype, "lat", void 0), R([I({ type: Number })], Kl.prototype, "lon", void 0), R([I()], Kl.prototype, "tz", void 0), Kl = R([Ae("cc-daybar")], Kl);
+R([I({ type: Number })], Kl.prototype, "start", void 0), R([I({ type: Number })], Kl.prototype, "end", void 0), R([I({ type: Number })], Kl.prototype, "winStart", void 0), R([I({ type: Number })], Kl.prototype, "winEnd", void 0), R([I({ type: Number })], Kl.prototype, "cursor", void 0), R([I({ type: Number })], Kl.prototype, "now", void 0), R([I({ attribute: !1 })], Kl.prototype, "hourSet", void 0), R([I({ type: Number })], Kl.prototype, "lat", void 0), R([I({ type: Number })], Kl.prototype, "lon", void 0), R([I()], Kl.prototype, "tz", void 0), R([L()], Kl.prototype, "dragTs", void 0), Kl = R([Ae("cc-daybar")], Kl);
 // src/components/cc-panel.ts
 function ql() {
 	let e = window;
 	return !!(e.externalApp || e.webkit?.messageHandlers?.getExternalAuth);
 }
-var Jl = [
+var Jl = fe`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path d="M7 19c0-3 2.2-5 5-5s5 2 5 5"/>`, Yl = fe`<svg viewBox="0 0 34 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6 2 12l6 6"/><g transform="translate(10 0)">${Jl}</g></svg>`, Xl = fe`<svg viewBox="0 0 34 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(0 0)">${Jl}</g><path d="M26 6l6 6-6 6"/></svg>`, Zl = [
 	.5,
 	1,
 	2,
@@ -14700,11 +14730,9 @@ var Jl = [
 			} catch {}
 			let e = this.jobs.some((e) => e.status === "queued" || e.status === "running");
 			(e || this.exportsOpen || this.exportOpen) && (this.jobsTimer = window.setTimeout(this.pollJobs, e ? 1e3 : 5e3));
-		}, this.openExports = async () => {
-			this.exportsOpen = !0, this.pollJobs(), await this.updateComplete, this.renderRoot.querySelector("#exports")?.showModal();
-		}, this.closeExports = () => {
-			this.renderRoot.querySelector("#exports")?.close(), this.exportsOpen = !1;
-		}, this.closeExport = () => {
+		}, this.openExports = () => {
+			this.exportsOpen = !0, this.maximized = !1, this.playing = !1, this.pollJobs();
+		}, this.thumbs = /* @__PURE__ */ new Map(), this.closeExport = () => {
 			this.renderRoot.querySelector("#export")?.close(), this.exportOpen = !1;
 		}, this.openConfig = async () => {
 			this.draft = {
@@ -14763,7 +14791,10 @@ var Jl = [
     .steps button { padding: 0 2px; min-width: 0; min-height: 48px; }
     .steps .play { border-color: var(--cc-rec); color: var(--cc-rec); font-size: var(--cc-fs-m); }
     .steps .play:disabled { border-color: var(--cc-surface-2); color: var(--cc-disabled); }
-    .rates { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+    .rates { display: grid; grid-template-columns: 1.2fr repeat(4, minmax(0, 1fr)) 1.2fr; gap: 4px; }
+    .rates .ev { display: inline-flex; align-items: center; justify-content: center; gap: 2px; padding: 0 4px; }
+    .rates .ev svg { width: 30px; height: 20px; }
+    .controls { user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
     .rates button { min-width: 0; }
     .rates button[aria-checked="true"]:not(:disabled) { background: var(--cc-select); color: var(--cc-on-select); border-color: var(--cc-select); }
     .exportbtn { margin-left: auto; }
@@ -14785,6 +14816,25 @@ var Jl = [
     .err { color: var(--cc-offline); font-size: var(--cc-fs-s); }
     dialog { background: var(--cc-surface); color: var(--cc-text); border: 1px solid var(--cc-line); border-radius: var(--cc-radius-3); padding: 12px; width: min(520px, calc(100vw - 16px)); max-height: calc(100vh - 32px); overflow: auto; overscroll-behavior: contain; }
     dialog::backdrop { background: rgba(0,0,0,.6); }
+    .tabs { display: inline-grid; grid-auto-flow: column; gap: 0; }
+    .tabs button { min-height: 40px; border-radius: 0; font-weight: 600; background: var(--cc-surface); }
+    .tabs button:first-child { border-radius: var(--cc-radius-2) 0 0 var(--cc-radius-2); }
+    .tabs button:last-child { border-radius: 0 var(--cc-radius-2) var(--cc-radius-2) 0; }
+    .tabs button[aria-selected="true"] { background: var(--cc-select); color: var(--cc-on-select); border-color: var(--cc-select); }
+    .spacer { flex: 1; }
+    .exports { grid-column: 1 / -1; display: grid; gap: 8px; }
+    .exports .hint { margin: 0; color: var(--cc-text-2); font-size: var(--cc-fs-s); }
+    .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+    .card { background: var(--cc-surface); border: 1px solid var(--cc-line); border-radius: var(--cc-radius-3); overflow: hidden; display: grid; }
+    .card .thumb { position: relative; aspect-ratio: 16 / 9; background: #000; display: grid; place-items: center; color: var(--cc-text-3); font-size: 28px; }
+    .card .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .card .dur { position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,.72); color: var(--cc-text); font-size: var(--cc-fs-xs); padding: 0 6px; border-radius: var(--cc-radius-1); line-height: 20px; }
+    .card .meta { display: grid; gap: 2px; padding: 8px 10px 4px; min-width: 0; }
+    .card .meta b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .card .meta span { color: var(--cc-text-2); font-size: var(--cc-fs-s); }
+    .card .acts { display: flex; gap: 6px; padding: 6px 10px 10px; }
+    .card .acts .primary { flex: 1; }
+    .empty { color: var(--cc-text-2); }
     .jobs { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
     .jobs li { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; padding: 8px; background: var(--cc-surface-2); border-radius: var(--cc-radius-2); }
     .jobs .js { grid-column: 1; color: var(--cc-text-2); font-size: var(--cc-fs-s); }
@@ -14936,6 +14986,18 @@ var Jl = [
 	step(e) {
 		this.seek(this.cursor + e);
 	}
+	async jumpEvent(e) {
+		let t = this.cam();
+		if (!t || !this.source) return;
+		let n = this.scrubTs ?? this.cursor, r = this.source.now(), i = e > 0 ? n : this.days[0]?.start ?? n - 604800, a = e > 0 ? r : n, o = [];
+		try {
+			o = await this.source.reviews(t.name, i - 10, a + 10);
+		} catch {}
+		let s = o.map((e) => e.start - 5).sort((e, t) => e - t), c = e > 0 ? s.find((e) => e > n + .5) : [...s].reverse().find((e) => e < n - 1.5);
+		c === void 0 ? (this.notice = { text: e > 0 ? "Napravo už není žádná událost (osoba, auto)." : "Nalevo už není žádná událost (osoba, auto)." }, setTimeout(() => {
+			this.notice?.target === void 0 && this.checkCoverage();
+		}, 3e3)) : this.seek(c, !0);
+	}
 	nextRange() {
 		let e = ct(this.ranges, this.cursor);
 		if (e !== null) this.seek(e, !0);
@@ -15026,6 +15088,11 @@ var Jl = [
 			this.pollJobs();
 		}
 	}
+	loadThumb(e) {
+		e.status === "done" && !this.thumbs.has(e.id) && this.source && (this.thumbs.set(e.id, null), this.source.exportThumb(e.id).then((t) => {
+			t && (this.thumbs.set(e.id, t), this.requestUpdate());
+		}).catch(() => this.thumbs.delete(e.id)));
+	}
 	fileName(e, t) {
 		return `${this.camTitle(e).normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || e.name}_${rt(t, this.tz)}.mp4`;
 	}
@@ -15039,10 +15106,16 @@ var Jl = [
 			composed: !0
 		}))}>☰</button>` : F}
         ${this.maximized ? P`<button @click=${() => this.maximized = !1}>← Zpět</button>` : F}
-        <h1>${this.maximized ? this.camTitle(n) : "Kamery"}</h1>
-        <button aria-label="Uložené exporty" @click=${this.openExports}>⇩ Exporty${this.jobs.some((e) => e.status === "queued" || e.status === "running") ? " ◌" : ""}</button>
-        <button aria-label="Nastavení kamer" @click=${this.openConfig}>⚙ Kamery</button>
+        ${this.maximized ? P`<h1>${this.camTitle(n)}</h1>` : P`<div class="tabs" role="tablist" aria-label="Zobrazení">
+          <button role="tab" aria-selected=${this.exportsOpen ? "false" : "true"} @click=${() => {
+			this.exportsOpen = !1;
+		}}>Kamery</button>
+          <button role="tab" aria-selected=${this.exportsOpen ? "true" : "false"} @click=${this.openExports}>Exporty${this.jobs.some((e) => e.status === "queued" || e.status === "running") ? " ◌" : ""}</button>
+        </div>`}
+        <span class="spacer"></span>
+        <button aria-label="Nastavení kamer" @click=${this.openConfig}>⚙</button>
       </header>
+      ${this.exportsOpen ? this.renderExports() : P`
       ${this.source.demo ? P`<div class="demo-bar" role="note">DEMO: ukázková data, nejde o skutečné kamery.</div>` : F}
       ${this.loadError ? P`<div class="notice err" role="alert">${this.loadError}</div>` : F}
       <div class="grid ${this.maximized ? "max" : ""}">
@@ -15081,9 +15154,8 @@ var Jl = [
         ${!t && n?.ptz && this.ptzOpen ? this.renderPtz(n) : F}
         ${t ? P`${this.renderTimeline(t, n)}${this.renderDayBar()}${this.renderDays(t)}` : F}
       </div>
-      ${this.exportOpen ? this.renderExport(n) : F}
+      ${this.exportOpen ? this.renderExport(n) : F}`}
       ${this.configOpen ? this.renderConfig() : F}
-      ${this.exportsOpen ? this.renderExports() : F}
     </div>`;
 	}
 	renderPtz(e) {
@@ -15136,7 +15208,9 @@ var Jl = [
         <button ?disabled=${!e} aria-label="Další úsek" @click=${() => this.nextRange()}>▶|</button>
       </div>
       <div class="rates" role="radiogroup" aria-label="Rychlost přehrávání">
-        ${Jl.map((t) => P`<button role="radio" ?disabled=${!e} aria-checked=${this.rate === t ? "true" : "false"} @click=${() => this.rate = t}>${String(t).replace(".", ",")}×</button>`)}
+        <button class="ev" ?disabled=${!e} aria-label="Předchozí událost (5 s před ní)" title="Předchozí událost" @click=${() => this.jumpEvent(-1)}>${Yl}</button>
+        ${Zl.map((t) => P`<button role="radio" ?disabled=${!e} aria-checked=${this.rate === t ? "true" : "false"} @click=${() => this.rate = t}>${String(t).replace(".", ",")}×</button>`)}
+        <button class="ev" ?disabled=${!e} aria-label="Další událost (5 s před ní)" title="Další událost" @click=${() => this.jumpEvent(1)}>${Xl}</button>
       </div>
     </div>`;
 	}
@@ -15190,7 +15264,7 @@ var Jl = [
         <button @click=${this.closeExport}>Zavřít</button>
         ${t.phase === "queued" ? P`<button @click=${() => {
 			this.closeExport(), this.openExports();
-		}}>Seznam exportů</button>` : t.phase === "error" ? P`<button class="primary" @click=${this.planExport}>Zkusit znovu</button>` : P`<button class="primary" ?disabled=${!n?.ok || t.phase !== "edit"} @click=${this.runExport}>Exportovat do složky</button>`}
+		}}>Přejít na exporty</button>` : t.phase === "error" ? P`<button class="primary" @click=${this.planExport}>Zkusit znovu</button>` : P`<button class="primary" ?disabled=${!n?.ok || t.phase !== "edit"} @click=${this.runExport}>Exportovat do složky</button>`}
       </div>
     </dialog>`;
 	}
@@ -15206,24 +15280,30 @@ var Jl = [
 		}
 	}
 	renderExports() {
-		let e = (e) => `${(e / 1048576).toFixed(1).replace(".", ",")} MB`, t = (e) => {
+		let e = (e) => `${(e / 1048576).toFixed(1).replace(".", ",")} MB`, t = (e) => `${Math.floor(e / 60)}:${String(Math.round(e % 60)).padStart(2, "0")}`, n = (e) => {
 			let t = Ke(e, this.tz);
-			return `${t.day}. ${t.month}.`;
+			return `${t.day}. ${t.month}. ${t.year}`;
 		};
-		return P`<dialog id="exports" @cancel=${(e) => {
-			e.preventDefault(), this.closeExports();
-		}}>
-      <h2>Exporty</h2>
-      <p class="hint">Uložené ve složce <b translate="no">cctv_exporty</b> (Média → Místní média). Nic se nemaže automaticky.${ql() ? " V aplikaci se soubor otevře v prohlížeči telefonu, odkud se stáhne." : ""}</p>
-      ${this.jobs.length ? P`<ul class="jobs">${this.jobs.map((n) => P`<li>
-        <div class="jt"><b translate="no">${n.title || n.camera}</b> <span class="num">${t(n.start)} ${tt(n.start, this.tz)}–${tt(n.end, this.tz)}</span></div>
-        <div class="js num">${n.status === "done" ? `✓ ${e(n.bytes)}` : n.status === "error" ? P`<span class="err">⚠ ${n.error}</span>` : n.status === "running" ? `◌ Exportuji… ${e(n.bytes)}` : "◌ Ve frontě"}</div>
-        <div class="ja">
-          ${n.status === "done" ? P`<button class="primary" @click=${() => this.downloadJob(n)}>⇩ Stáhnout</button>` : F}
-          ${this.cfg.is_admin && (n.status === "done" || n.status === "error") ? P`<button aria-label=${`Smazat ${n.file}`} @click=${() => this.deleteJob(n)}>Smazat</button>` : F}
-        </div></li>`)}</ul>` : P`<p>Zatím žádné exporty.</p>`}
-      <div class="actions"><button @click=${this.closeExports}>Zavřít</button></div>
-    </dialog>`;
+		return P`<section class="exports" aria-label="Exporty">
+      <p class="hint">Složka <b translate="no">cctv_exporty</b> (také Média → Místní média). Nic se nemaže automaticky.${ql() ? " Stažení otevře soubor v prohlížeči telefonu." : ""}</p>
+      ${this.jobs.length ? P`<div class="cards">${this.jobs.map((r) => {
+			this.loadThumb(r);
+			let i = this.thumbs.get(r.id);
+			return P`<article class="card">
+          <div class="thumb">${i ? P`<img alt="" src=${i} />` : P`<span>${r.status === "done" ? "" : r.status === "error" ? "⚠" : "◌"}</span>`}
+            <span class="dur num">${t(r.end - r.start)}</span></div>
+          <div class="meta">
+            <b translate="no">${r.title || r.camera}</b>
+            <span class="num">${n(r.start)} · ${tt(r.start, this.tz)}–${tt(r.end, this.tz)}</span>
+            <span class="num st">${r.status === "done" ? e(r.bytes) : r.status === "error" ? P`<span class="err">⚠ ${r.error}</span>` : r.status === "running" ? `◌ Exportuji… ${e(r.bytes)}` : "◌ Ve frontě"}</span>
+          </div>
+          <div class="acts">
+            ${r.status === "done" ? P`<button class="primary" @click=${() => this.downloadJob(r)}>⇩ Stáhnout</button>` : F}
+            ${this.cfg.is_admin && (r.status === "done" || r.status === "error") ? P`<button aria-label=${`Smazat ${r.file}`} @click=${() => this.deleteJob(r)}>Smazat</button>` : F}
+          </div>
+        </article>`;
+		})}</div>` : P`<p class="empty">Zatím žádné exporty. Vytvoříte je v režimu ZÁZNAM tlačítkem ⇩ Export.</p>`}
+    </section>`;
 	}
 	renderConfig() {
 		let e = this.draft, t = !!this.cfg.is_admin;

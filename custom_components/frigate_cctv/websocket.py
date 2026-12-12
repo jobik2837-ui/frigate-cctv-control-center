@@ -44,6 +44,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_export_start)
     websocket_api.async_register_command(hass, ws_export_list)
     websocket_api.async_register_command(hass, ws_export_delete)
+    websocket_api.async_register_command(hass, ws_export_thumb)
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/config/get"})
@@ -120,3 +121,14 @@ async def ws_export_delete(
         connection.send_result(msg["id"], {"deleted": msg["export_id"]})
     else:
         connection.send_error(msg["id"], "not_deletable", "Export not found or still running")
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/export/thumb", vol.Required("export_id"): str}
+)
+@websocket_api.async_response
+async def ws_export_thumb(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    data = await hass.data[DOMAIN]["exports"].thumbnail(msg["export_id"])
+    connection.send_result(msg["id"], {"jpeg": data})

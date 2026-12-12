@@ -9,6 +9,8 @@ Files are never deleted automatically; only an admin can delete one.
 from __future__ import annotations
 
 import asyncio
+import base64
+import shutil
 import logging
 import os
 import re
@@ -126,13 +128,49 @@ class ExportManager:
         self._save()
         return job
 
+    def _thumb_path(self, job: ExportJob) -> Path:
+        return self.dir / ".nahledy" / f"{job.file[:-4]}.jpg"
+
+    async def thumbnail(self, job_id: str) -> str | None:
+        """Base64 JPEG preview of a finished export (made with ffmpeg on first use)."""
+        job = self.jobs.get(job_id)
+        if not job or job.status != "done":
+            return None
+        thumb = self._thumb_path(job)
+        if not await self.hass.async_add_executor_job(thumb.exists):
+            await self._make_thumb(job)
+        try:
+            data = await self.hass.async_add_executor_job(thumb.read_bytes)
+        except OSError:
+            return None
+        return base64.b64encode(data).decode()
+
+    async def _make_thumb(self, job: ExportJob) -> None:
+        ffmpeg = await self.hass.async_add_executor_job(shutil.which, "ffmpeg")
+        src, thumb = self.path_of(job.file), self._thumb_path(job)
+        if not ffmpeg or src is None:
+            return
+        await self.hass.async_add_executor_job(lambda: thumb.parent.mkdir(parents=True, exist_ok=True))
+        offset = str(max(0, min(5, (job.end - job.start) // 3)))
+        proc = await asyncio.create_subprocess_exec(
+            ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-ss", offset, "-i", str(src),
+            "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "5", str(thumb),
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            await asyncio.wait_for(proc.wait(), 30)
+        except TimeoutError:
+            proc.kill()
+
     async def delete(self, job_id: str) -> bool:
         job = self.jobs.get(job_id)
         if not job or job.status in ("queued", "running"):
             return False
         p = self.path_of(job.file)
+        thumb = self._thumb_path(job)
         if p:
             await self.hass.async_add_executor_job(lambda: p.unlink(missing_ok=True))
+        await self.hass.async_add_executor_job(lambda: thumb.unlink(missing_ok=True))
         del self.jobs[job_id]
         self._save()
         return True
@@ -193,3 +231,4 @@ class ExportManager:
             return
         await self.hass.async_add_executor_job(os.replace, tmp, target)
         job.status = "done"
+        await self._make_thumb(job)
