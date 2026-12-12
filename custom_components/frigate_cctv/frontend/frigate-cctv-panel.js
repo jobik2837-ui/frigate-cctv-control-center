@@ -14732,7 +14732,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 			(e || this.exportsOpen || this.exportOpen) && (this.jobsTimer = window.setTimeout(this.pollJobs, e ? 1e3 : 5e3));
 		}, this.openExports = () => {
 			this.exportsOpen = !0, this.maximized = !1, this.playing = !1, this.pollJobs();
-		}, this.thumbs = /* @__PURE__ */ new Map(), this.closeExport = () => {
+		}, this.thumbs = /* @__PURE__ */ new Map(), this.playUrls = /* @__PURE__ */ new Map(), this.closeExport = () => {
 			this.renderRoot.querySelector("#export")?.close(), this.exportOpen = !1;
 		}, this.openConfig = async () => {
 			this.draft = {
@@ -15100,23 +15100,40 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 			this.pollJobs();
 		}
 	}
+	preparePlayUrl(e) {
+		let t = this.playUrls.get(e.id);
+		e.status !== "done" || !this.source || t && Date.now() - t.at < 72e5 || (this.playUrls.set(e.id, {
+			url: "",
+			at: Date.now()
+		}), this.source.exportFileUrl(e.file, 10800).then((t) => this.playUrls.set(e.id, {
+			url: t,
+			at: Date.now()
+		})).catch(() => this.playUrls.delete(e.id)));
+	}
 	async playJob(e) {
-		if (this.source) {
-			if (this.viewer?.id === e.id) this.togglePlay();
-			else try {
-				let t = await this.source.exportFileUrl(e.file, 10800);
-				this.viewer = {
-					id: e.id,
-					url: t,
-					rate: 1,
-					paused: !1,
-					t: 0,
-					d: e.end - e.start
-				};
-			} catch (e) {
-				this.loadError = `Video se nepodařilo otevřít (${e instanceof Error ? e.message : e}).`;
-			}
+		if (!this.source) return;
+		let t = this.playUrls.get(e.id)?.url;
+		if (!t) try {
+			t = await this.source.exportFileUrl(e.file, 10800);
+		} catch (e) {
+			this.loadError = `Video se nepodařilo otevřít (${e instanceof Error ? e.message : e}).`;
+			return;
 		}
+		this.viewer = {
+			id: e.id,
+			url: t,
+			rate: 1,
+			paused: !0,
+			t: 0,
+			d: e.end - e.start
+		}, await this.updateComplete;
+		let n = this.viewerVideo();
+		n && n.play().catch(() => {
+			this.viewer &&= {
+				...this.viewer,
+				paused: !0
+			};
+		});
 	}
 	viewerVideo() {
 		return this.renderRoot.querySelector(".card video");
@@ -15335,7 +15352,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 	renderViewer(e, t) {
 		let n = e.d ? Math.min(100, e.t / e.d * 100) : 0;
 		return P`<div class="viewer">
-      <video autoplay playsinline poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" src=${e.url}
+      <video playsinline preload="auto" poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" src=${e.url}
         @loadedmetadata=${(t) => {
 			let n = t.target;
 			n.playbackRate = e.rate, this.viewer = {
@@ -15367,8 +15384,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 				...this.viewer,
 				err: !0
 			};
-		}}
-        @click=${() => this.togglePlay()}></video>
+		}}></video>
       ${e.err ? P`<p class="err verr">⚠ Video nejde v tomto zařízení přehrát. Stáhněte ho tlačítkem ⇩ Stáhnout.</p>` : I}
       <div class="vbar">
         <button aria-label=${e.paused ? "Přehrát" : "Pauza"} @click=${() => this.togglePlay()}>${e.paused ? Zl : Ql}</button>
@@ -15392,7 +15408,7 @@ var Jl = F`<circle cx="12" cy="7" r="3" fill="currentColor" stroke="none"/><path
 		return P`<section class="exports" aria-label="Exporty">
       <p class="hint">Složka <b translate="no">cctv_exporty</b> (také Média → Místní média). Nic se nemaže automaticky.${ql() ? " Stažení otevře soubor v prohlížeči telefonu." : ""}</p>
       ${this.jobs.length ? P`<div class="cards">${this.jobs.map((r) => {
-			this.loadThumb(r);
+			this.loadThumb(r), this.preparePlayUrl(r);
 			let i = this.thumbs.get(r.id);
 			return P`<article class="card">
           ${this.viewer?.id === r.id ? this.renderViewer(this.viewer, t) : P`<div class="thumb">${i ? P`<img alt="" src=${i} />` : P`<span>${r.status === "done" ? "" : r.status === "error" ? "⚠" : "◌"}</span>`}

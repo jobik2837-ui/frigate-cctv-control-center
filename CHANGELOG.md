@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2 – 2026-12-12
+
+- Přehrávání exportu se spustí hned prvním klepnutím na ▶ (v aplikaci HA zůstávalo černé). Video se ovládá jen tlačítky pod ním; posuvník zůstává.
+
 ## 0.3.1 – 2026-12-12
 
 - Přehrávání exportu přímo v kartě: ▶/❚❚, posuvník, čas, rychlost klepnutím 1× → 2× → 4× → 8× → 16× → 1×.

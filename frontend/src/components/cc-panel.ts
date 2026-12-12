@@ -548,13 +548,26 @@ export class FrigateCctvPanel extends LitElement {
   };
   private thumbs = new Map<string, string | null>();
   @state() private viewer?: Viewer;
+  /** Signed play URLs are prepared ahead, so a tap on ▶ can start playback inside the user gesture
+   *  (the HA app blocks play() that happens after an await). */
+  private playUrls = new Map<string, { url: string; at: number }>();
+  private preparePlayUrl(j: ExportJob) {
+    const c = this.playUrls.get(j.id);
+    if (j.status !== "done" || !this.source || (c && Date.now() - c.at < 2 * 3600e3)) return;
+    this.playUrls.set(j.id, { url: "", at: Date.now() });
+    this.source.exportFileUrl(j.file, 3 * 3600).then((url) => this.playUrls.set(j.id, { url, at: Date.now() })).catch(() => this.playUrls.delete(j.id));
+  }
   private async playJob(j: ExportJob) {
     if (!this.source) return;
-    if (this.viewer?.id === j.id) { this.togglePlay(); return; }
-    try {
-      const url = await this.source.exportFileUrl(j.file, 3 * 3600);
-      this.viewer = { id: j.id, url, rate: 1, paused: false, t: 0, d: j.end - j.start };
-    } catch (err) { this.loadError = `Video se nepodařilo otevřít (${err instanceof Error ? err.message : err}).`; }
+    let url = this.playUrls.get(j.id)?.url;
+    if (!url) {
+      try { url = await this.source.exportFileUrl(j.file, 3 * 3600); }
+      catch (err) { this.loadError = `Video se nepodařilo otevřít (${err instanceof Error ? err.message : err}).`; return; }
+    }
+    this.viewer = { id: j.id, url, rate: 1, paused: true, t: 0, d: j.end - j.start };
+    await this.updateComplete;
+    const v = this.viewerVideo(); if (!v) return;
+    v.play().catch(() => { if (this.viewer) this.viewer = { ...this.viewer, paused: true }; });
   }
   private viewerVideo() { return this.renderRoot.querySelector<HTMLVideoElement>(".card video"); }
   private togglePlay() {
@@ -801,13 +814,12 @@ export class FrigateCctvPanel extends LitElement {
   private renderViewer(vw: Viewer, dur: (x: number) => string) {
     const pct = vw.d ? Math.min(100, (vw.t / vw.d) * 100) : 0;
     return html`<div class="viewer">
-      <video autoplay playsinline poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" src=${vw.url}
+      <video playsinline preload="auto" poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" src=${vw.url}
         @loadedmetadata=${(e: Event) => { const v = e.target as HTMLVideoElement; v.playbackRate = vw.rate; this.viewer = { ...vw, d: v.duration || vw.d }; }}
         @timeupdate=${(e: Event) => { const v = e.target as HTMLVideoElement; if (this.viewer) this.viewer = { ...this.viewer, t: v.currentTime }; }}
         @play=${() => { if (this.viewer) this.viewer = { ...this.viewer, paused: false }; }}
         @pause=${() => { if (this.viewer) this.viewer = { ...this.viewer, paused: true }; }}
-        @error=${() => { if (this.viewer) this.viewer = { ...this.viewer, err: true }; }}
-        @click=${() => this.togglePlay()}></video>
+        @error=${() => { if (this.viewer) this.viewer = { ...this.viewer, err: true }; }}></video>
       ${vw.err ? html`<p class="err verr">⚠ Video nejde v tomto zařízení přehrát. Stáhněte ho tlačítkem ⇩ Stáhnout.</p>` : nothing}
       <div class="vbar">
         <button aria-label=${vw.paused ? "Přehrát" : "Pauza"} @click=${() => this.togglePlay()}>${vw.paused ? ICON_PLAY : ICON_PAUSE}</button>
@@ -827,7 +839,7 @@ export class FrigateCctvPanel extends LitElement {
     return html`<section class="exports" aria-label="Exporty">
       <p class="hint">Složka <b translate="no">cctv_exporty</b> (také Média → Místní média). Nic se nemaže automaticky.${isCompanionApp() ? " Stažení otevře soubor v prohlížeči telefonu." : ""}</p>
       ${this.jobs.length ? html`<div class="cards">${this.jobs.map((j) => {
-        this.loadThumb(j);
+        this.loadThumb(j); this.preparePlayUrl(j);
         const th = this.thumbs.get(j.id);
         return html`<article class="card">
           ${this.viewer?.id === j.id ? this.renderViewer(this.viewer, dur) : html`<div class="thumb">${th ? html`<img alt="" src=${th} />` : html`<span>${j.status === "done" ? "" : j.status === "error" ? "⚠" : "◌"}</span>`}
